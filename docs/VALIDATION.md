@@ -1,6 +1,6 @@
 # Validation
 
-The source archive includes QtTest tests for version and input validation, ADB device parsing, scrcpy application parsing (including long labels), and log-based startup detection, including VA-API texture lines. The mock executable test exercises version checking, single-device selection, app discovery, pairing via stdin, independent process launch, stop, clearing completed sessions, failure exit reporting, and log retrieval. The silent-process case verifies that the observation timeout does not stop a running process.
+The source archive includes QtTest tests for version and input validation, ADB device parsing, scrcpy application parsing (including long labels), GSConnect device filtering, session detection (Wayland/X11 and GNOME/Hyprland names), scrcpy window planning for GNOME with and without libdecor/XWayland, explicit `SDL_VIDEODRIVER` overrides, and log-based startup detection, including VA-API texture lines. The mock executable test exercises version checking, single-device selection, app discovery, pairing via stdin, independent process launch, stop, clearing completed sessions, failure exit reporting, and log retrieval. The silent-process case verifies that the observation timeout does not stop a running process.
 
 Run after installing the development dependencies:
 
@@ -22,6 +22,11 @@ ctest --test-dir build --output-on-failure
 | Wireless pairing code wrong | Failure notice, not logged |
 | Wireless pairing valid | Paired; connect using actual connection port if needed |
 | List apps | Labels/packages and system classification; manual fallback |
+| GNOME Wayland with libdecor | Native Wayland scrcpy windows with client-side title bars; resizable |
+| GNOME Wayland without libdecor, XWayland available | scrcpy uses `SDL_VIDEODRIVER=x11`; framed, resizable windows |
+| GNOME Wayland without libdecor or XWayland | Native Wayland window may be undecorated; session log explains |
+| Hyprland / KDE Wayland without libdecor | Native Wayland scrcpy windows with compositor/server decorations |
+| User sets `SDL_VIDEODRIVER` | AppBridge leaves the value untouched |
 | Two different apps | Two independently resizable windows |
 | Close one scrcpy window | Only that session closes |
 | Start app that never produces texture log | Video unconfirmed; process stays active until Stop or exit |
@@ -35,4 +40,4 @@ ctest --test-dir build --output-on-failure
 
 On POCO F7 / HyperOS 4, test Chrome, ArchiveTune, Settings, and Discord with the default 1280x800/160 configuration. Test audio separately and keep-active only if required.
 
-The startup detector observes texture allocation, which may precede a visible window. An actual KWin/Wayland window lifecycle integration is outside this prototype; a post-initialization hang is manually stoppable. The mock tests do not prove real video, audio, device firmware behavior or KDE D-Bus interoperability.
+The startup detector observes texture allocation, which may precede a visible window. Compositor window lifecycle integration (KWin, Mutter, Hyprland) is outside this prototype; a post-initialization hang is manually stoppable. The mock tests do not prove real video, audio, device firmware behavior, real GNOME/libdecor windows or KDE Connect/GSConnect D-Bus interoperability.

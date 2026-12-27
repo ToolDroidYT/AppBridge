@@ -5,5 +5,6 @@ Comment=Run Android apps in independent desktop windows
 Exec=appbridge
 Icon=dev.tooldroid.AppBridge
 Terminal=false
-Categories=Utility;Qt;KDE;
+Categories=Utility;Qt;KDE;GNOME;
+StartupWMClass=dev.tooldroid.AppBridge
 StartupNotify=true

@@ -61,7 +61,7 @@ Kirigami.ApplicationWindow {
                 text: "Refresh devices"
                 icon.name: "view-refresh"
                 enabled: bridge.ready && !bridge.busy
-                onTriggered: { bridge.refreshDevices(); bridge.refreshKde() }
+                onTriggered: { bridge.refreshDevices(); bridge.refreshPairedDevices(true) }
             }
         ]
         ColumnLayout {
@@ -76,14 +76,23 @@ Kirigami.ApplicationWindow {
                     ColumnLayout {
                         Layout.fillWidth: true
                         Controls.Label {
-                            text: bridge.kdeStatus
+                            text: bridge.pairedStatus
                             textFormat: Text.PlainText
                             elide: Text.ElideRight
                             Layout.fillWidth: true
                         }
-                        Controls.Label {
-                            text: "ADB connection"
-                            color: Kirigami.Theme.disabledTextColor
+                        RowLayout {
+                            Layout.fillWidth: true
+                            Controls.Label {
+                                text: "ADB connection"
+                                color: Kirigami.Theme.disabledTextColor
+                            }
+                            Item { Layout.fillWidth: true }
+                            Controls.Label {
+                                text: bridge.sessionLabel
+                                color: Kirigami.Theme.disabledTextColor
+                                elide: Text.ElideRight
+                            }
                         }
                         Controls.ComboBox {
                             id: deviceBox

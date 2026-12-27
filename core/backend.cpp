@@ -1,7 +1,9 @@
 #include "backend.h"
 #include "parsers.h"
+#include <QDBusArgument>
 #include <QDBusConnection>
 #include <QDBusMessage>
+#include <QDBusObjectPath>
 #include <QDBusPendingCallWatcher>
 #include <QDBusPendingReply>
 #include <QDBusVariant>
@@ -20,8 +22,9 @@
 #include <memory>
 
 Backend::Backend(QObject *parent,int startupWaitMs):QObject(parent),m_startupWaitMs(startupWaitMs) {
+    m_session=Env::detectSession();
     m_poll.setInterval(10000);
-    connect(&m_poll,&QTimer::timeout,this,[this]{if(!busy()) refreshDevices(); refreshKde();});
+    connect(&m_poll,&QTimer::timeout,this,[this]{if(!busy()) refreshDevices(); refreshPairedDevices();});
 }
 Backend::~Backend() {
     m_closing=true; m_poll.stop();
@@ -81,7 +84,7 @@ void Backend::savePreference(const QString &key,const QVariant &value){
 }
 void Backend::initialize(){
     if(busy())return;
-    refreshKde();
+    refreshPairedDevices();
     if(QStandardPaths::findExecutable("adb").isEmpty() || QStandardPaths::findExecutable("scrcpy").isEmpty()){
         updateStatus("Install android-tools and scrcpy 5.1 or newer.");return;
     }
@@ -261,18 +264,83 @@ void Backend::connectWireless(const QString &endpoint){
         if(success)refreshDevices();
     });
 }
-void Backend::refreshKde(){
-    if(m_kdeBusy||m_closing)return;
-    m_kdeBusy=true;
+void Backend::setPairedStatus(const QString &s){
+    if(m_pairedStatus==s)return;
+    m_pairedStatus=s;emit pairedStatusChanged();
+}
+void Backend::refreshPairedDevices(bool force){
+    if(m_pairedBusy||m_closing)return;
     auto bus=QDBusConnection::sessionBus();
+    if(!bus.isConnected()){
+        m_pairedService=PairedService::None;
+        setPairedStatus("Session D-Bus unavailable (ADB still works).");
+        return;
+    }
+    const bool staleNone=m_pairedService==PairedService::None &&
+        (!m_pairedProbeAt.isValid()||m_pairedProbeAt.elapsed()>60000);
+    if(force||m_pairedService==PairedService::Unknown||staleNone){
+        probePairedService();
+        return;
+    }
+    if(m_pairedService==PairedService::KDEConnect)queryKdeConnect(bus);
+    else if(m_pairedService==PairedService::GSConnect)queryGsConnect(bus);
+}
+void Backend::probePairedService(){
+    m_pairedBusy=true;
+    auto bus=QDBusConnection::sessionBus();
+    auto hasOwner=[this,bus](const QString &service){
+        auto msg=QDBusMessage::createMethodCall("org.freedesktop.DBus","/org/freedesktop/DBus","org.freedesktop.DBus","NameHasOwner");
+        msg<<service;
+        return new QDBusPendingCallWatcher(bus.asyncCall(msg,1500),this);
+    };
+    // Check service ownership asynchronously so a missing desktop service
+    // never blocks the UI. KDE Connect is preferred; GSConnect covers GNOME.
+    auto *kde=hasOwner("org.kde.kdeconnect");
+    connect(kde,&QDBusPendingCallWatcher::finished,this,[this,bus,kde,hasOwner]{
+        kde->deleteLater();
+        if(m_closing)return;
+        QDBusPendingReply<bool> r=*kde;
+        if(!r.isError()&&r.value()){
+            m_pairedService=PairedService::KDEConnect;
+            m_pairedBusy=false;
+            queryKdeConnect(bus);
+            return;
+        }
+        auto *gs=hasOwner("org.gnome.Shell.Extensions.GSConnect");
+        connect(gs,&QDBusPendingCallWatcher::finished,this,[this,bus,gs]{
+            gs->deleteLater();
+            if(m_closing)return;
+            QDBusPendingReply<bool> r=*gs;
+            m_pairedBusy=false;
+            m_pairedProbeAt.start();
+            if(!r.isError()&&r.value()){
+                m_pairedService=PairedService::GSConnect;
+                queryGsConnect(bus);
+                return;
+            }
+            m_pairedService=PairedService::None;
+            if(m_session.desktop=="GNOME")setPairedStatus("GSConnect not detected (optional; ADB still works).");
+            else if(m_session.desktop=="KDE")setPairedStatus("KDE Connect unavailable (ADB still works).");
+            else setPairedStatus("Optional: KDE Connect or GSConnect for paired-device info (ADB still works).");
+        });
+    });
+}
+void Backend::queryKdeConnect(const QDBusConnection &bus){
+    m_pairedBusy=true;
     auto msg=QDBusMessage::createMethodCall("org.kde.kdeconnect","/modules/kdeconnect","org.kde.kdeconnect.daemon","devices");
     msg<<true<<true;
     auto *watcher=new QDBusPendingCallWatcher(bus.asyncCall(msg,3000),this);
     connect(watcher,&QDBusPendingCallWatcher::finished,this,[this,watcher,bus]{
         QDBusPendingReply<QStringList> r=*watcher;watcher->deleteLater();
-        if(r.isError()){m_kdeBusy=false;m_kdeStatus="KDE Connect unavailable (ADB still works).";emit kdeStatusChanged();return;}
+        if(m_closing)return;
+        if(r.isError()){
+            m_pairedBusy=false;m_pairedService=PairedService::Unknown;m_pairedProbeAt.start();
+            setPairedStatus("KDE Connect unavailable (ADB still works).");return;
+        }
         auto ids=r.value();
-        if(ids.isEmpty()){m_kdeBusy=false;m_kdeStatus="KDE Connect: no reachable paired devices.";emit kdeStatusChanged();return;}
+        if(ids.isEmpty()){
+            m_pairedBusy=false;setPairedStatus("KDE Connect: no reachable paired devices.");return;
+        }
         // Read names asynchronously; KDE IDs are not ADB serials.
         auto names=std::make_shared<QStringList>();
         auto remaining=std::make_shared<int>(ids.size());
@@ -282,10 +350,45 @@ void Backend::refreshKde(){
             auto *w=new QDBusPendingCallWatcher(bus.asyncCall(msg,3000),this);
             connect(w,&QDBusPendingCallWatcher::finished,this,[this,w,names,remaining,id]{
                 QDBusPendingReply<QDBusVariant> reply=*w;w->deleteLater();
+                if(m_closing)return;
                 names->append(reply.isError()?id:reply.value().variant().toString());
-                if(--*remaining==0){m_kdeBusy=false;m_kdeStatus="KDE Connect: "+names->join(", ");emit kdeStatusChanged();}
+                if(--*remaining==0){m_pairedBusy=false;setPairedStatus("KDE Connect: "+names->join(", "));}
             });
         }
+    });
+}
+void Backend::queryGsConnect(const QDBusConnection &bus){
+    m_pairedBusy=true;
+    auto msg=QDBusMessage::createMethodCall("org.gnome.Shell.Extensions.GSConnect",
+        "/org/gnome/Shell/Extensions/GSConnect",
+        "org.freedesktop.DBus.ObjectManager","GetManagedObjects");
+    auto *watcher=new QDBusPendingCallWatcher(bus.asyncCall(msg,3000),this);
+    connect(watcher,&QDBusPendingCallWatcher::finished,this,[this,watcher]{
+        QDBusPendingReply<> r=*watcher;watcher->deleteLater();
+        if(m_closing)return;
+        m_pairedBusy=false;
+        if(r.isError()||r.reply().arguments().isEmpty()){
+            m_pairedService=PairedService::Unknown;m_pairedProbeAt.start();
+            setPairedStatus("GSConnect unavailable (ADB still works).");return;
+        }
+        QList<QVariantMap> objects;
+        const QDBusArgument arg=r.reply().arguments().first().value<QDBusArgument>();
+        arg.beginMap();
+        while(!arg.atEnd()){
+            arg.beginMapEntry();
+            QDBusObjectPath path;
+            QMap<QString,QVariantMap> interfaces;
+            arg>>path>>interfaces;
+            arg.endMapEntry();
+            QVariantMap entry;
+            for(auto it=interfaces.cbegin();it!=interfaces.cend();++it)
+                entry.insert(it.key(),QVariant::fromValue(it.value()));
+            objects.append(entry);
+        }
+        arg.endMap();
+        const auto names=Parse::gsconnectDeviceNames(objects);
+        setPairedStatus(names.isEmpty()?"GSConnect: no reachable paired devices."
+                                      :"GSConnect: "+names.join(", "));
     });
 }
 QVariantList Backend::sessions() const{
@@ -335,6 +438,8 @@ void Backend::launch(const QString &package,const QString &name,int width,int he
     s->path=dir+"/"+s->id+".log";
     s->streamPath=dir+"/"+s->id+".scrcpy.log";
     s->process=new QProcess(this);s->process->setProcessChannelMode(QProcess::MergedChannels);
+    const auto windowPlan=Env::planScrcpyWindow(m_session);
+    s->process->setProcessEnvironment(windowPlan.environment);
     s->process->setStandardOutputFile(s->streamPath,QIODevice::Append);
     s->watchdog=new QTimer(s->process);s->watchdog->setSingleShot(true);
     s->logPoller=new QTimer(s->process);s->logPoller->setInterval(200);
@@ -358,6 +463,7 @@ void Backend::launch(const QString &package,const QString &name,int width,int he
         emit sessionsChanged();
     });
     append(s,"AppBridge starting "+package+" on "+s->serial+"\n");
+    if(!windowPlan.summary.isEmpty())append(s,windowPlan.summary);
     // GNU stdbuf uses exec, so QProcess still supervises the actual client.
     // Without stdbuf, fall back to direct execution; the observation timer is advisory.
     const auto stdbuf=QStandardPaths::findExecutable("stdbuf");

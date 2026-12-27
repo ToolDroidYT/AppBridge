@@ -1,4 +1,5 @@
 #pragma once
+#include "environment.h"
 #include <QObject>
 #include <QProcess>
 #include <QTimer>
@@ -6,6 +7,8 @@
 #include <QQueue>
 #include <QHash>
 #include <QSet>
+#include <QElapsedTimer>
+#include <QDBusConnection>
 #include <functional>
 
 class Backend : public QObject {
@@ -14,7 +17,12 @@ class Backend : public QObject {
     Q_PROPERTY(QVariantList apps READ apps NOTIFY appsChanged)
     Q_PROPERTY(QVariantList sessions READ sessions NOTIFY sessionsChanged)
     Q_PROPERTY(QVariantMap appIcons READ appIcons NOTIFY appIconsChanged)
-    Q_PROPERTY(QString kdeStatus READ kdeStatus NOTIFY kdeStatusChanged)
+    Q_PROPERTY(QString pairedStatus READ pairedStatus NOTIFY pairedStatusChanged)
+    Q_PROPERTY(QString kdeStatus READ pairedStatus NOTIFY pairedStatusChanged)
+    Q_PROPERTY(QString sessionLabel READ sessionLabel CONSTANT)
+    Q_PROPERTY(QString sessionType READ sessionType CONSTANT)
+    Q_PROPERTY(QString desktop READ desktop CONSTANT)
+    Q_PROPERTY(bool wayland READ wayland CONSTANT)
     Q_PROPERTY(QString status READ status NOTIFY statusChanged)
     Q_PROPERTY(QString serial READ serial NOTIFY serialChanged)
     Q_PROPERTY(bool busy READ busy NOTIFY busyChanged)
@@ -27,7 +35,12 @@ public:
     QVariantList apps() const {return m_apps;}
     QVariantList sessions() const;
     QVariantMap appIcons() const {return m_appIcons;}
-    QString kdeStatus() const {return m_kdeStatus;}
+    QString pairedStatus() const {return m_pairedStatus;}
+    QString kdeStatus() const {return m_pairedStatus;}
+    QString sessionLabel() const {return Env::formatSession(m_session);}
+    QString sessionType() const {return m_session.type;}
+    QString desktop() const {return m_session.desktop;}
+    bool wayland() const {return m_session.wayland();}
     QString status() const {return m_status;}
     QString serial() const {return m_serial;}
     bool busy() const {return m_job != nullptr;}
@@ -35,7 +48,8 @@ public:
     QVariantMap preferences() const;
     Q_INVOKABLE void initialize();
     Q_INVOKABLE void refreshDevices();
-    Q_INVOKABLE void refreshKde();
+    Q_INVOKABLE void refreshPairedDevices(bool force=false);
+    Q_INVOKABLE void refreshKde() {refreshPairedDevices();}
     Q_INVOKABLE void selectDevice(const QString &serial);
     Q_INVOKABLE void discoverApps();
     Q_INVOKABLE void requestAppIcon(const QString &serial,const QString &package);
@@ -50,10 +64,12 @@ public:
 signals:
     void devicesChanged(); void appsChanged(); void sessionsChanged();
     void appIconsChanged();
-    void kdeStatusChanged(); void statusChanged(); void serialChanged();
+    void pairedStatusChanged();
+    void statusChanged(); void serialChanged();
     void busyChanged(); void readyChanged();
     void preferencesChanged();
 private:
+    enum class PairedService { Unknown, None, KDEConnect, GSConnect };
     struct IconRequest { QString serial, package, cachePath, key; };
     struct Session {
         QString id, serial, package, name, state, path, tail;
@@ -67,6 +83,10 @@ private:
     using Completion=std::function<void(bool,QString)>;
     void run(const QString &program,const QStringList &args,int timeout,Completion completion,const QByteArray &input={});
     void updateStatus(const QString &s);
+    void setPairedStatus(const QString &s);
+    void probePairedService();
+    void queryKdeConnect(const QDBusConnection &bus);
+    void queryGsConnect(const QDBusConnection &bus);
     void append(Session *s,const QString &output);
     void readSessionOutput(Session *s,bool drainAll=false);
     void startNextIconFetch();
@@ -81,9 +101,12 @@ private:
     QProcess *m_iconJob=nullptr;
     QHash<QString,Session*> m_sessions;
     QStringList m_order;
-    QString m_serial,m_status,m_kdeStatus="Checking KDE Connect…";
+    Env::Session m_session;
+    QString m_serial,m_status,m_pairedStatus="Checking paired devices…";
+    PairedService m_pairedService=PairedService::Unknown;
+    QElapsedTimer m_pairedProbeAt;
     QProcess *m_job=nullptr;
-    bool m_ready=false,m_kdeBusy=false,m_closing=false,m_selectedOnce=false;
+    bool m_ready=false,m_pairedBusy=false,m_closing=false,m_selectedOnce=false;
     QTimer m_poll;
     int m_startupWaitMs;
 };
