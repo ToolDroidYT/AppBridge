@@ -176,6 +176,7 @@ Kirigami.ApplicationWindow {
                                     required property var modelData
                                     width: ListView.view.width
                                     enabled: bridge.ready && bridge.serial !== "" && !bridge.busy
+                                    Component.onCompleted: bridge.requestAppIcon(bridge.serial, modelData.package)
                                     Keys.onReturnPressed: event => {
                                         if (enabled) page.launchApp(modelData.package, modelData.name)
                                         event.accepted = true
@@ -186,7 +187,7 @@ Kirigami.ApplicationWindow {
                                     }
                                     contentItem: RowLayout {
                                         Kirigami.Icon {
-                                            source: modelData.system ? "preferences-system" : "application-x-executable"
+                                            source: bridge.appIcons[modelData.package] || (modelData.system ? "preferences-system" : "application-x-executable")
                                             implicitWidth: 32; implicitHeight: 32
                                         }
                                         ColumnLayout {

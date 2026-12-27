@@ -8,6 +8,7 @@ AppBridge launches Android apps in separate, resizable scrcpy windows on KDE Pla
 - Qt 6.6+, KDE Frameworks 6 Kirigami, CMake and Ninja
 - ADB and scrcpy 5.1+
 - KDE Connect is optional
+- Android SDK Build Tools (`aapt2`) enables real app icons; without it, AppBridge uses generic icons
 
 ## Build
 

@@ -3,7 +3,9 @@
 #include <QProcess>
 #include <QTimer>
 #include <QVariantList>
+#include <QQueue>
 #include <QHash>
+#include <QSet>
 #include <functional>
 
 class Backend : public QObject {
@@ -11,6 +13,7 @@ class Backend : public QObject {
     Q_PROPERTY(QVariantList devices READ devices NOTIFY devicesChanged)
     Q_PROPERTY(QVariantList apps READ apps NOTIFY appsChanged)
     Q_PROPERTY(QVariantList sessions READ sessions NOTIFY sessionsChanged)
+    Q_PROPERTY(QVariantMap appIcons READ appIcons NOTIFY appIconsChanged)
     Q_PROPERTY(QString kdeStatus READ kdeStatus NOTIFY kdeStatusChanged)
     Q_PROPERTY(QString status READ status NOTIFY statusChanged)
     Q_PROPERTY(QString serial READ serial NOTIFY serialChanged)
@@ -23,6 +26,7 @@ public:
     QVariantList devices() const {return m_devices;}
     QVariantList apps() const {return m_apps;}
     QVariantList sessions() const;
+    QVariantMap appIcons() const {return m_appIcons;}
     QString kdeStatus() const {return m_kdeStatus;}
     QString status() const {return m_status;}
     QString serial() const {return m_serial;}
@@ -34,6 +38,7 @@ public:
     Q_INVOKABLE void refreshKde();
     Q_INVOKABLE void selectDevice(const QString &serial);
     Q_INVOKABLE void discoverApps();
+    Q_INVOKABLE void requestAppIcon(const QString &serial,const QString &package);
     Q_INVOKABLE void savePreference(const QString &key,const QVariant &value);
     Q_INVOKABLE void pair(const QString &endpoint,const QString &code);
     Q_INVOKABLE void connectWireless(const QString &endpoint);
@@ -44,10 +49,12 @@ public:
     Q_INVOKABLE QString sessionLog(const QString &id) const;
 signals:
     void devicesChanged(); void appsChanged(); void sessionsChanged();
+    void appIconsChanged();
     void kdeStatusChanged(); void statusChanged(); void serialChanged();
     void busyChanged(); void readyChanged();
     void preferencesChanged();
 private:
+    struct IconRequest { QString serial, package, cachePath, key; };
     struct Session {
         QString id, serial, package, name, state, path, tail;
         QString streamPath;
@@ -62,10 +69,16 @@ private:
     void updateStatus(const QString &s);
     void append(Session *s,const QString &output);
     void readSessionOutput(Session *s,bool drainAll=false);
+    void startNextIconFetch();
+    void finishIconFetch(QProcess *process,const IconRequest &request,bool success);
     void finishSession(Session *s,int code,QProcess::ExitStatus exit);
     void terminateSession(Session *s);
     bool selectedOnline() const;
     QVariantList m_devices,m_apps;
+    QVariantMap m_appIcons;
+    QQueue<IconRequest> m_iconQueue;
+    QSet<QString> m_iconRequests;
+    QProcess *m_iconJob=nullptr;
     QHash<QString,Session*> m_sessions;
     QStringList m_order;
     QString m_serial,m_status,m_kdeStatus="Checking KDE Connect…";

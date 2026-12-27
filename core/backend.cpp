@@ -12,8 +12,11 @@
 #include <QUuid>
 #include <QRegularExpression>
 #include <QDateTime>
+#include <QCryptographicHash>
+#include <QCoreApplication>
 #include <QSettings>
 #include <QVariantMap>
+#include <QUrl>
 #include <memory>
 
 Backend::Backend(QObject *parent,int startupWaitMs):QObject(parent),m_startupWaitMs(startupWaitMs) {
@@ -134,7 +137,7 @@ void Backend::run(const QString &program,const QStringList &args,int timeout,Com
 void Backend::refreshDevices(){
     if(busy()||!m_ready)return;
     run("adb",{"devices","-l"},10000,[this](bool ok,QString out){
-        if(!ok){m_devices.clear();m_apps.clear();m_serial.clear();emit devicesChanged();emit appsChanged();emit serialChanged();updateStatus("ADB device discovery failed: "+out.trimmed());return;}
+        if(!ok){m_devices.clear();m_apps.clear();m_appIcons.clear();m_serial.clear();emit devicesChanged();emit appsChanged();emit appIconsChanged();emit serialChanged();updateStatus("ADB device discovery failed: "+out.trimmed());return;}
         auto previous=m_devices;
         const auto previousSerial=m_serial;
         m_devices=Parse::devices(out);
@@ -145,7 +148,7 @@ void Backend::refreshDevices(){
             QStringList online;
             for(auto &d:m_devices)if(d.toMap().value("state").toString()=="device")online.append(d.toMap().value("serial").toString());
             if(!m_selectedOnce && online.size()==1){next=online.first();m_selectedOnce=true;}
-            if(next!=m_serial){m_serial=next;emit serialChanged();}
+            if(next!=m_serial){m_serial=next;m_appIcons.clear();emit serialChanged();emit appIconsChanged();}
         }
         if(m_serial.isEmpty() && previous!=m_devices)updateStatus("Select an authorized ADB device, or connect USB / Wi-Fi.");
         else if(m_serial.isEmpty() && (m_status.isEmpty() || m_status=="Checking ADB devices…"))updateStatus("No authorized ADB device. Connect USB or pair over Wi-Fi.");
@@ -160,7 +163,7 @@ bool Backend::selectedOnline() const{
 void Backend::selectDevice(const QString &serial){
     if(busy()||serial==m_serial)return;
     for(auto &d:m_devices){auto m=d.toMap();if(m.value("serial").toString()==serial&&m.value("state").toString()=="device"){
-        m_selectedOnce=true;m_serial=serial;m_apps.clear();emit serialChanged();emit appsChanged();updateStatus("Device selected. Discover applications.");discoverApps();return;
+        m_selectedOnce=true;m_serial=serial;m_apps.clear();m_appIcons.clear();emit serialChanged();emit appsChanged();emit appIconsChanged();updateStatus("Device selected. Discover applications.");discoverApps();return;
     }}
     updateStatus("Select an authorized device.");
 }
@@ -175,6 +178,66 @@ void Backend::discoverApps(){
         if(m_apps.isEmpty()) updateStatus("No app list parsed. Enter a package manually; output: "+out.trimmed().right(800));
         else updateStatus(QString("%1 launchable applications found.").arg(m_apps.size()));
     });
+}
+void Backend::requestAppIcon(const QString &serial,const QString &package){
+    if(serial!=m_serial||!selectedOnline()||!Parse::package(package)||m_appIcons.contains(package))return;
+
+    const auto cacheRoot=QStandardPaths::writableLocation(QStandardPaths::CacheLocation)+"/app-icons";
+    if(cacheRoot=="/app-icons"||!QDir().mkpath(cacheRoot))return;
+    const auto keyBytes=(serial+"\n"+package).toUtf8();
+    const auto key=QString::fromLatin1(QCryptographicHash::hash(keyBytes,QCryptographicHash::Sha256).toHex());
+    const auto cachePath=cacheRoot+"/"+key+".png";
+    if(QFileInfo::exists(cachePath)&&QFileInfo(cachePath).size()>0){
+        m_appIcons.insert(package,QUrl::fromLocalFile(cachePath).toString());
+        emit appIconsChanged();
+        return;
+    }
+    if(m_iconRequests.contains(key))return;
+    m_iconRequests.insert(key);
+    m_iconQueue.enqueue(IconRequest{serial,package,cachePath,key});
+    startNextIconFetch();
+}
+void Backend::startNextIconFetch(){
+    if(m_iconJob||m_iconQueue.isEmpty())return;
+    const auto request=m_iconQueue.dequeue();
+    if(request.serial!=m_serial){
+        m_iconRequests.remove(request.key);
+        startNextIconFetch();
+        return;
+    }
+
+    QString helper=QStandardPaths::locate(QStandardPaths::GenericDataLocation,"appbridge/fetch_app_icon.py");
+    if(helper.isEmpty()){
+        const auto developmentPath=QDir(QCoreApplication::applicationDirPath()).absoluteFilePath("../../tools/fetch_app_icon.py");
+        helper=QFileInfo(developmentPath).canonicalFilePath();
+    }
+    const auto python=QStandardPaths::findExecutable("python3");
+    if(helper.isEmpty()||python.isEmpty()){
+        m_iconRequests.remove(request.key);
+        startNextIconFetch();
+        return;
+    }
+
+    auto *process=new QProcess(this);
+    m_iconJob=process;
+    connect(process,&QProcess::finished,this,[this,process,request](int code,QProcess::ExitStatus status){
+        finishIconFetch(process,request,code==0&&status==QProcess::NormalExit);
+    });
+    connect(process,&QProcess::errorOccurred,this,[this,process,request](QProcess::ProcessError error){
+        if(error==QProcess::FailedToStart)finishIconFetch(process,request,false);
+    });
+    process->start(python,{helper,request.serial,request.package,request.cachePath});
+}
+void Backend::finishIconFetch(QProcess *process,const IconRequest &request,bool success){
+    if(m_iconJob!=process)return;
+    m_iconJob=nullptr;
+    if(success&&request.serial==m_serial&&QFileInfo(request.cachePath).size()>0){
+        m_appIcons.insert(request.package,QUrl::fromLocalFile(request.cachePath).toString());
+        emit appIconsChanged();
+    }
+    m_iconRequests.remove(request.key);
+    process->deleteLater();
+    startNextIconFetch();
 }
 void Backend::pair(const QString &endpoint,const QString &code){
     if(busy()||!m_ready)return;

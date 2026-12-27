@@ -15,6 +15,7 @@ target_link_libraries(appbridge PRIVATE appbridge_core Qt6::Gui Qt6::Widgets Qt6
 install(TARGETS appbridge RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
 install(FILES packaging/dev.tooldroid.AppBridge.desktop DESTINATION ${CMAKE_INSTALL_DATADIR}/applications)
 install(FILES packaging/dev.tooldroid.AppBridge.svg DESTINATION ${CMAKE_INSTALL_DATADIR}/icons/hicolor/scalable/apps)
+install(FILES tools/fetch_app_icon.py DESTINATION ${CMAKE_INSTALL_DATADIR}/appbridge)
 include(CTest)
 if(BUILD_TESTING)
   find_package(Qt6 REQUIRED COMPONENTS Test)
