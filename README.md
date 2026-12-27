@@ -35,4 +35,10 @@ On Arch or CachyOS, install from the source directory with `makepkg -si`.
 
 Enable Android Developer options and USB or wireless debugging, connect and authorize the device, then choose it in AppBridge and discover or enter an app package. Each launched app gets its own scrcpy window.
 
+## Screenshots
+
+![Sanitized example of the AppBridge app list and display settings](docs/screenshots/appbridge-app-list.png)
+
+This representative screenshot replaces device details, installed app names, package IDs, and app icons with generic examples.
+
 See [architecture](docs/ARCHITECTURE.md) and [validation notes](docs/VALIDATION.md) for implementation details and test coverage.
