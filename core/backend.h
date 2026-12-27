@@ -16,6 +16,7 @@ class Backend : public QObject {
     Q_PROPERTY(QString serial READ serial NOTIFY serialChanged)
     Q_PROPERTY(bool busy READ busy NOTIFY busyChanged)
     Q_PROPERTY(bool ready READ ready NOTIFY readyChanged)
+    Q_PROPERTY(QVariantMap preferences READ preferences NOTIFY preferencesChanged)
 public:
     explicit Backend(QObject *parent=nullptr, int startupWaitMs=35000);
     ~Backend() override;
@@ -27,11 +28,13 @@ public:
     QString serial() const {return m_serial;}
     bool busy() const {return m_job != nullptr;}
     bool ready() const {return m_ready;}
+    QVariantMap preferences() const;
     Q_INVOKABLE void initialize();
     Q_INVOKABLE void refreshDevices();
     Q_INVOKABLE void refreshKde();
     Q_INVOKABLE void selectDevice(const QString &serial);
     Q_INVOKABLE void discoverApps();
+    Q_INVOKABLE void savePreference(const QString &key,const QVariant &value);
     Q_INVOKABLE void pair(const QString &endpoint,const QString &code);
     Q_INVOKABLE void connectWireless(const QString &endpoint);
     Q_INVOKABLE void launch(const QString &package,const QString &name,int width,int height,int dpi,bool audio,bool keepActive);
@@ -43,6 +46,7 @@ signals:
     void devicesChanged(); void appsChanged(); void sessionsChanged();
     void kdeStatusChanged(); void statusChanged(); void serialChanged();
     void busyChanged(); void readyChanged();
+    void preferencesChanged();
 private:
     struct Session {
         QString id, serial, package, name, state, path, tail;

@@ -12,6 +12,7 @@
 #include <QUuid>
 #include <QRegularExpression>
 #include <QDateTime>
+#include <QSettings>
 #include <QVariantMap>
 #include <memory>
 
@@ -31,6 +32,30 @@ Backend::~Backend() {
     }
 }
 void Backend::updateStatus(const QString &s){m_status=s;emit statusChanged();}
+QVariantMap Backend::preferences() const{
+    QSettings settings;
+    return {
+        {"windowWidth",qBound(760,settings.value("Preferences/windowWidth",1040).toInt(),10000)},
+        {"windowHeight",qBound(600,settings.value("Preferences/windowHeight",740).toInt(),10000)},
+        {"displayWidth",qBound(320,settings.value("Preferences/displayWidth",1280).toInt(),3840)},
+        {"displayHeight",qBound(320,settings.value("Preferences/displayHeight",800).toInt(),3840)},
+        {"displayDpi",qBound(80,settings.value("Preferences/displayDpi",160).toInt(),480)},
+        {"audio",settings.value("Preferences/audio",false).toBool()},
+        {"keepActive",settings.value("Preferences/keepActive",false).toBool()}
+    };
+}
+void Backend::savePreference(const QString &key,const QVariant &value){
+    QSettings settings;
+    if(key=="windowWidth")settings.setValue("Preferences/windowWidth",qBound(760,value.toInt(),10000));
+    else if(key=="windowHeight")settings.setValue("Preferences/windowHeight",qBound(600,value.toInt(),10000));
+    else if(key=="displayWidth")settings.setValue("Preferences/displayWidth",qBound(320,value.toInt(),3840));
+    else if(key=="displayHeight")settings.setValue("Preferences/displayHeight",qBound(320,value.toInt(),3840));
+    else if(key=="displayDpi")settings.setValue("Preferences/displayDpi",qBound(80,value.toInt(),480));
+    else if(key=="audio"||key=="keepActive")settings.setValue("Preferences/"+key,value.toBool());
+    else return;
+    settings.sync();
+    emit preferencesChanged();
+}
 void Backend::initialize(){
     if(busy())return;
     refreshKde();
@@ -91,6 +116,7 @@ void Backend::refreshDevices(){
     run("adb",{"devices","-l"},10000,[this](bool ok,QString out){
         if(!ok){m_devices.clear();m_apps.clear();m_serial.clear();emit devicesChanged();emit appsChanged();emit serialChanged();updateStatus("ADB device discovery failed: "+out.trimmed());return;}
         auto previous=m_devices;
+        const auto previousSerial=m_serial;
         m_devices=Parse::devices(out);
         if(previous!=m_devices)emit devicesChanged();
         if(!selectedOnline()){
@@ -104,6 +130,7 @@ void Backend::refreshDevices(){
         if(m_serial.isEmpty() && previous!=m_devices)updateStatus("Select an authorized ADB device, or connect USB / Wi-Fi.");
         else if(m_serial.isEmpty() && (m_status.isEmpty() || m_status=="Checking ADB devices…"))updateStatus("No authorized ADB device. Connect USB or pair over Wi-Fi.");
         else if(previous!=m_devices || m_status.isEmpty() || m_status=="Checking ADB devices…")updateStatus("ADB device ready. Discover its applications.");
+        if(!m_serial.isEmpty()&&m_serial!=previousSerial)discoverApps();
     });
 }
 bool Backend::selectedOnline() const{
@@ -113,7 +140,7 @@ bool Backend::selectedOnline() const{
 void Backend::selectDevice(const QString &serial){
     if(busy()||serial==m_serial)return;
     for(auto &d:m_devices){auto m=d.toMap();if(m.value("serial").toString()==serial&&m.value("state").toString()=="device"){
-        m_selectedOnce=true;m_serial=serial;m_apps.clear();emit serialChanged();emit appsChanged();updateStatus("Device selected. Discover applications.");return;
+        m_selectedOnce=true;m_serial=serial;m_apps.clear();emit serialChanged();emit appsChanged();updateStatus("Device selected. Discover applications.");discoverApps();return;
     }}
     updateStatus("Select an authorized device.");
 }

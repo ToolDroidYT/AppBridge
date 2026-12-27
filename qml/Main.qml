@@ -1,29 +1,17 @@
 import QtQuick
 import QtQuick.Controls as Controls
 import QtQuick.Layouts
-import QtCore
 import org.kde.kirigami as Kirigami
 
 Kirigami.ApplicationWindow {
     id: root
-    Settings {
-        id: preferences
-        category: "Preferences"
-        property int windowWidth: 1040
-        property int windowHeight: 740
-        property int displayWidth: 1280
-        property int displayHeight: 800
-        property int displayDpi: 160
-        property bool audio: false
-        property bool keepActive: false
-    }
     title: "AppBridge"
-    width: Math.max(minimumWidth, preferences.windowWidth)
-    height: Math.max(minimumHeight, preferences.windowHeight)
+    width: bridge.preferences.windowWidth
+    height: bridge.preferences.windowHeight
     minimumWidth: 760
     minimumHeight: 600
-    onWidthChanged: preferences.windowWidth = width
-    onHeightChanged: preferences.windowHeight = height
+    onWidthChanged: bridge.savePreference("windowWidth", width)
+    onHeightChanged: bridge.savePreference("windowHeight", height)
     property string query: ""
     property bool includeSystem: false
     property string logId: ""
@@ -93,7 +81,7 @@ Kirigami.ApplicationWindow {
                         }
                     }
                     Controls.Button {
-                        text: "Discover apps"
+                        text: bridge.status.startsWith("Application discovery failed:") || bridge.status.startsWith("No app list parsed.") ? "Retry app discovery" : "Discover apps"
                         icon.name: "view-refresh"
                         enabled: bridge.ready && !bridge.busy && bridge.serial !== ""
                         onClicked: bridge.discoverApps()
@@ -210,16 +198,16 @@ Kirigami.ApplicationWindow {
                             anchors.fill: parent
                             Controls.Label { text: "Initial resolution" }
                             RowLayout {
-                                Controls.SpinBox { id: displayWidth; from: 320; to: 3840; value: Math.max(from, Math.min(to, preferences.displayWidth)); stepSize: 80; editable: true; onValueModified: preferences.displayWidth = value; Layout.fillWidth: true }
+                                Controls.SpinBox { id: displayWidth; from: 320; to: 3840; value: bridge.preferences.displayWidth; stepSize: 80; editable: true; onValueModified: bridge.savePreference("displayWidth", value); Layout.fillWidth: true }
                                 Controls.Label { text: "×" }
-                                Controls.SpinBox { id: displayHeight; from: 320; to: 3840; value: Math.max(from, Math.min(to, preferences.displayHeight)); stepSize: 80; editable: true; onValueModified: preferences.displayHeight = value; Layout.fillWidth: true }
+                                Controls.SpinBox { id: displayHeight; from: 320; to: 3840; value: bridge.preferences.displayHeight; stepSize: 80; editable: true; onValueModified: bridge.savePreference("displayHeight", value); Layout.fillWidth: true }
                             }
                             RowLayout {
                                 Controls.Label { text: "Density (DPI)"; Layout.fillWidth: true }
-                                Controls.SpinBox { id: displayDpi; from: 80; to: 480; value: Math.max(from, Math.min(to, preferences.displayDpi)); stepSize: 20; editable: true; onValueModified: preferences.displayDpi = value }
+                                Controls.SpinBox { id: displayDpi; from: 80; to: 480; value: bridge.preferences.displayDpi; stepSize: 20; editable: true; onValueModified: bridge.savePreference("displayDpi", value) }
                             }
-                            Controls.CheckBox { id: audio; text: "Forward audio"; checked: preferences.audio; onToggled: preferences.audio = checked }
-                            Controls.CheckBox { id: active; text: "Keep device active"; checked: preferences.keepActive; onToggled: preferences.keepActive = checked }
+                            Controls.CheckBox { id: audio; text: "Forward audio"; checked: bridge.preferences.audio; onToggled: bridge.savePreference("audio", checked) }
+                            Controls.CheckBox { id: active; text: "Keep device active"; checked: bridge.preferences.keepActive; onToggled: bridge.savePreference("keepActive", checked) }
                         }
                     }
                     RowLayout {
