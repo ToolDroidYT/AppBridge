@@ -16,7 +16,7 @@
     "format": "clang-format -i core/*.cpp core/*.h tests/*.cpp",
     "format:check": "clang-format --dry-run --Werror core/*.cpp core/*.h tests/*.cpp",
     "lint": "clang-tidy -p build/debug core/*.cpp tests/*.cpp",
-    "package:arch": "makepkg -si",
+    "package:arch": "makepkg -fsi",
     "clean": "cmake -E rm -rf build"
   }
 }

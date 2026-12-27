@@ -11,6 +11,7 @@ optdepends=('kdeconnect: paired-device discovery' 'qqc2-desktop-style: native Pl
 source=()
 sha256sums=()
 build() {
+  rm -rf "$srcdir/build"
   cmake -S "$startdir" -B "$srcdir/build" -G Ninja \
     -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr -DBUILD_TESTING=ON
   cmake --build "$srcdir/build"
