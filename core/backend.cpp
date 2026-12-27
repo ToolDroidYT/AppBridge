@@ -1,0 +1,253 @@
+#include "backend.h"
+#include "parsers.h"
+#include <QDBusConnection>
+#include <QDBusMessage>
+#include <QDBusPendingCallWatcher>
+#include <QDBusPendingReply>
+#include <QDBusVariant>
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
+#include <QStandardPaths>
+#include <QUuid>
+#include <QRegularExpression>
+#include <QDateTime>
+#include <QVariantMap>
+#include <memory>
+
+Backend::Backend(QObject *parent,int startupWaitMs):QObject(parent),m_startupWaitMs(startupWaitMs) {
+    m_poll.setInterval(10000);
+    connect(&m_poll,&QTimer::timeout,this,[this]{if(!busy()) refreshDevices(); refreshKde();});
+}
+Backend::~Backend() {
+    m_closing=true; m_poll.stop();
+    if(m_job) {m_job->disconnect(this); m_job->kill(); m_job->waitForFinished(1000);}
+    for(auto *s:m_sessions) if(s->process) {
+        s->process->disconnect(this); s->process->terminate();
+    }
+    for(auto *s:m_sessions) {
+        if(s->process && !s->process->waitForFinished(1200)) {s->process->kill();s->process->waitForFinished(500);}
+        delete s;
+    }
+}
+void Backend::updateStatus(const QString &s){m_status=s;emit statusChanged();}
+void Backend::initialize(){
+    if(busy())return;
+    refreshKde();
+    if(QStandardPaths::findExecutable("adb").isEmpty() || QStandardPaths::findExecutable("scrcpy").isEmpty()){
+        updateStatus("Install android-tools and scrcpy 5.1 or newer.");return;
+    }
+    run("scrcpy",{"--version"},5000,[this](bool ok,QString out){
+        m_ready=ok&&Parse::supportedVersion(out);emit readyChanged();
+        if(!m_ready){updateStatus("scrcpy 5.1+ required. "+out.trimmed());return;}
+        updateStatus("Checking ADB devices…");
+        refreshDevices();m_poll.start();
+    });
+}
+void Backend::run(const QString &program,const QStringList &args,int timeout,Completion complete,const QByteArray &input){
+    if(busy()||m_closing)return;
+    auto *p=new QProcess(this);m_job=p;emit busyChanged();
+    p->setProcessChannelMode(QProcess::MergedChannels);
+    auto *timer=new QTimer(p);timer->setSingleShot(true);
+    auto finish=[this,p,timer,complete](bool ok,QString detail){
+        if(m_job!=p)return;
+        timer->stop();
+        auto output=QString::fromUtf8(p->readAll());
+        if(!detail.isEmpty()) output=detail+"\n"+output;
+        m_job=nullptr;p->deleteLater();emit busyChanged();
+        if(!m_closing)complete(ok,output);
+    };
+    connect(p,&QProcess::finished,this,[finish,p](int code,QProcess::ExitStatus status){
+        finish(code==0&&status==QProcess::NormalExit&&!p->property("timedOut").toBool(),p->property("timedOut").toBool()?QString("Command timed out"):(code==0?QString():QString("Exit code %1").arg(code)));
+    });
+    connect(p,&QProcess::errorOccurred,this,[finish,p](QProcess::ProcessError err){
+        if(err==QProcess::FailedToStart)finish(false,p->errorString());
+    });
+    connect(timer,&QTimer::timeout,this,[p]{
+        p->setProperty("timedOut",true);
+        p->kill();
+    });
+    connect(p,&QProcess::started,p,[p,input]{
+        if(!input.isEmpty())p->write(input);
+        p->closeWriteChannel();
+    });
+    timer->start(timeout);
+    p->start(program,args);
+}
+void Backend::refreshDevices(){
+    if(busy()||!m_ready)return;
+    run("adb",{"devices","-l"},10000,[this](bool ok,QString out){
+        if(!ok){m_devices.clear();m_apps.clear();m_serial.clear();emit devicesChanged();emit appsChanged();emit serialChanged();updateStatus("ADB device discovery failed: "+out.trimmed());return;}
+        auto previous=m_devices;
+        m_devices=Parse::devices(out);
+        if(previous!=m_devices)emit devicesChanged();
+        if(!selectedOnline()){
+            if(!m_serial.isEmpty()){m_apps.clear();emit appsChanged();}
+            QString next;
+            QStringList online;
+            for(auto &d:m_devices)if(d.toMap().value("state").toString()=="device")online.append(d.toMap().value("serial").toString());
+            if(!m_selectedOnce && online.size()==1){next=online.first();m_selectedOnce=true;}
+            if(next!=m_serial){m_serial=next;emit serialChanged();}
+        }
+        if(m_serial.isEmpty() && previous!=m_devices)updateStatus("Select an authorized ADB device, or connect USB / Wi-Fi.");
+        else if(m_serial.isEmpty() && (m_status.isEmpty() || m_status=="Checking ADB devices…"))updateStatus("No authorized ADB device. Connect USB or pair over Wi-Fi.");
+        else if(previous!=m_devices || m_status.isEmpty() || m_status=="Checking ADB devices…")updateStatus("ADB device ready. Discover its applications.");
+    });
+}
+bool Backend::selectedOnline() const{
+    for(auto &d:m_devices){auto m=d.toMap();if(m.value("serial").toString()==m_serial&&m.value("state").toString()=="device")return true;}
+    return false;
+}
+void Backend::selectDevice(const QString &serial){
+    if(busy()||serial==m_serial)return;
+    for(auto &d:m_devices){auto m=d.toMap();if(m.value("serial").toString()==serial&&m.value("state").toString()=="device"){
+        m_selectedOnce=true;m_serial=serial;m_apps.clear();emit serialChanged();emit appsChanged();updateStatus("Device selected. Discover applications.");return;
+    }}
+    updateStatus("Select an authorized device.");
+}
+void Backend::discoverApps(){
+    if(busy()||!m_ready||!selectedOnline())return;
+    const auto serial=m_serial;
+    updateStatus("Reading launchable applications…");
+    run("scrcpy",{"--serial",serial,"--list-apps"},45000,[this,serial](bool ok,QString out){
+        if(m_serial!=serial)return;
+        if(!ok){updateStatus("Application discovery failed: "+out.trimmed().right(1500));return;}
+        m_apps=Parse::apps(out);emit appsChanged();
+        if(m_apps.isEmpty()) updateStatus("No app list parsed. Enter a package manually; output: "+out.trimmed().right(800));
+        else updateStatus(QString("%1 launchable applications found.").arg(m_apps.size()));
+    });
+}
+void Backend::pair(const QString &endpoint,const QString &code){
+    if(busy()||!m_ready)return;
+    if(!Parse::endpoint(endpoint)||!QRegularExpression("^[0-9]{6}$").match(code).hasMatch()){
+        updateStatus("Enter the pairing IP:port and six-digit code.");return;
+    }
+    updateStatus("Pairing with Android…");
+    run("adb",{"pair",endpoint},25000,[this](bool ok,QString out){
+        if(ok&&out.contains("Successfully paired",Qt::CaseInsensitive))updateStatus("Paired. Use the main Wireless debugging IP:port to connect if ADB does not auto-connect.");
+        else updateStatus("Pairing failed or timed out. Check the pairing port, code and network, then retry.");
+        // Never display or persist pairing command output.
+    },(code+"\n").toUtf8());
+}
+void Backend::connectWireless(const QString &endpoint){
+    if(busy()||!m_ready)return;
+    if(!Parse::endpoint(endpoint)){updateStatus("Enter a valid connection IP:port.");return;}
+    updateStatus("Connecting over Wi-Fi…");
+    run("adb",{"connect",endpoint},15000,[this](bool ok,QString out){
+        bool success=ok&&(out.contains("connected to",Qt::CaseInsensitive))&&!out.contains("failed",Qt::CaseInsensitive);
+        updateStatus(success?"ADB connected. Refresh the device list.":"Connection failed: "+out.trimmed().right(700));
+        if(success)refreshDevices();
+    });
+}
+void Backend::refreshKde(){
+    if(m_kdeBusy||m_closing)return;
+    m_kdeBusy=true;
+    auto bus=QDBusConnection::sessionBus();
+    auto msg=QDBusMessage::createMethodCall("org.kde.kdeconnect","/modules/kdeconnect","org.kde.kdeconnect.daemon","devices");
+    msg<<true<<true;
+    auto *watcher=new QDBusPendingCallWatcher(bus.asyncCall(msg,3000),this);
+    connect(watcher,&QDBusPendingCallWatcher::finished,this,[this,watcher,bus]{
+        QDBusPendingReply<QStringList> r=*watcher;watcher->deleteLater();
+        if(r.isError()){m_kdeBusy=false;m_kdeStatus="KDE Connect unavailable (ADB still works).";emit kdeStatusChanged();return;}
+        auto ids=r.value();
+        if(ids.isEmpty()){m_kdeBusy=false;m_kdeStatus="KDE Connect: no reachable paired devices.";emit kdeStatusChanged();return;}
+        // Read names asynchronously; KDE IDs are not ADB serials.
+        auto names=std::make_shared<QStringList>();
+        auto remaining=std::make_shared<int>(ids.size());
+        for(const auto &id:ids){
+            auto msg=QDBusMessage::createMethodCall("org.kde.kdeconnect","/modules/kdeconnect/devices/"+id,"org.freedesktop.DBus.Properties","Get");
+            msg<<"org.kde.kdeconnect.device"<<"name";
+            auto *w=new QDBusPendingCallWatcher(bus.asyncCall(msg,3000),this);
+            connect(w,&QDBusPendingCallWatcher::finished,this,[this,w,names,remaining,id]{
+                QDBusPendingReply<QDBusVariant> reply=*w;w->deleteLater();
+                names->append(reply.isError()?id:reply.value().variant().toString());
+                if(--*remaining==0){m_kdeBusy=false;m_kdeStatus="KDE Connect: "+names->join(", ");emit kdeStatusChanged();}
+            });
+        }
+    });
+}
+QVariantList Backend::sessions() const{
+    QVariantList result;
+    for(auto &id:m_order){auto *s=m_sessions.value(id);if(!s)continue;
+        result.append(QVariantMap{{"id",id},{"name",s->name},{"package",s->package},{"serial",s->serial},{"state",s->state},{"active",s->process!=nullptr},{"path",s->path}});
+    }return result;
+}
+void Backend::append(Session *s,const QString &out){
+    s->tail=(s->tail+out).right(24000);
+    QFile file(s->path);
+    if(file.open(QIODevice::WriteOnly|QIODevice::Append)){
+        file.setPermissions(QFileDevice::ReadOwner|QFileDevice::WriteOwner);
+        if(file.size()<2*1024*1024)file.write(out.toUtf8());
+    }
+    if(!s->stopping&&!s->sawFrame&&Parse::firstFrameHint(s->tail)){
+        s->sawFrame=true;s->watchdog->stop();s->state="Running (video initialized)";emit sessionsChanged();
+    }
+}
+void Backend::launch(const QString &package,const QString &name,int width,int height,int dpi,bool audio,bool keepActive){
+    if(!m_ready||!selectedOnline()){updateStatus("Select an authorized ADB device before launching.");return;}
+    if(!Parse::package(package)||width<320||width>3840||height<320||height>3840||dpi<80||dpi>480){
+        updateStatus("Invalid package, display size or DPI.");return;
+    }
+    for(auto *s:m_sessions)if(s->process&&s->serial==m_serial&&s->package==package){updateStatus("This app already has a managed session.");return;}
+    auto *s=new Session;
+    s->id=QUuid::createUuid().toString(QUuid::WithoutBraces);s->name=name.isEmpty()?package:name;s->package=package;s->serial=m_serial;
+    s->state="Starting — waiting for video";
+    auto dir=QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation)+"/logs";
+    if(!QDir().mkpath(dir)){delete s;updateStatus("Cannot create session log directory.");return;}
+    QFile::setPermissions(dir,QFileDevice::ReadOwner|QFileDevice::WriteOwner|QFileDevice::ExeOwner);
+    s->path=dir+"/"+s->id+".log";
+    s->process=new QProcess(this);s->process->setProcessChannelMode(QProcess::MergedChannels);
+    s->watchdog=new QTimer(s->process);s->watchdog->setSingleShot(true);
+    auto *p=s->process;
+    m_sessions.insert(s->id,s);m_order.prepend(s->id);emit sessionsChanged();
+    QStringList args={"--serial",s->serial,QString("--new-display=%1x%2/%3").arg(width).arg(height).arg(dpi),"--flex-display","--start-app="+package,"--no-vd-system-decorations","--display-ime-policy=local","--window-title="+s->name+" (Android)","--vd-name=AppBridge-"+s->id,"--verbosity=debug"};
+    if(!audio)args<<"--no-audio";
+    if(keepActive)args<<"--keep-active";
+    connect(p,&QProcess::readyReadStandardOutput,this,[this,s,p]{append(s,QString::fromUtf8(p->readAll()));});
+    connect(p,&QProcess::finished,this,[this,s](int code,QProcess::ExitStatus ex){finishSession(s,code,ex);});
+    connect(p,&QProcess::errorOccurred,this,[this,s,p](QProcess::ProcessError err){
+        if(err==QProcess::FailedToStart){append(s,p->errorString()+"\n");finishSession(s,-1,QProcess::CrashExit);}
+    });
+    connect(s->watchdog,&QTimer::timeout,this,[this,s]{
+        if(!s->process||s->stopping||s->sawFrame)return;
+        // Drain any pending output before declaring initialization unconfirmed.
+        append(s,QString::fromUtf8(s->process->readAll()));
+        if(s->sawFrame)return;
+        s->state="Video unconfirmed — process active";
+        append(s,"\nAppBridge: no texture initialization log received within the startup observation period. Keeping the process active; use Stop if no window appeared.\n");
+        emit sessionsChanged();
+    });
+    append(s,"AppBridge starting "+package+" on "+s->serial+"\n");
+    // GNU stdbuf uses exec, so QProcess still supervises the actual client.
+    // Without stdbuf, fall back to direct execution; the observation timer is advisory.
+    const auto stdbuf=QStandardPaths::findExecutable("stdbuf");
+    s->watchdog->start(m_startupWaitMs);
+    if(stdbuf.isEmpty()){
+        p->start("scrcpy",args);
+    }else{
+        QStringList unbufferedArgs={"-o0","-e0","scrcpy"};
+        unbufferedArgs.append(args);
+        p->start(stdbuf,unbufferedArgs);
+    }
+    if(s->process)updateStatus("Launching "+s->name+"…");
+}
+void Backend::finishSession(Session *s,int code,QProcess::ExitStatus ex){
+    auto *p=s->process;if(!p)return;
+    append(s,QString::fromUtf8(p->readAll()));s->watchdog->stop();
+    s->state=s->stopping?"Stopped":(ex==QProcess::NormalExit&&code==0?"Closed":QString("Failed (exit %1)").arg(code));
+    append(s,"\nAppBridge: "+s->state+"\n");
+    p->disconnect(this);p->deleteLater();s->process=nullptr;s->watchdog=nullptr;emit sessionsChanged();
+}
+void Backend::terminateSession(Session *s){
+    if(!s->process||s->stopping)return;
+    s->stopping=true;s->watchdog->stop();s->state="Stopping";emit sessionsChanged();
+    auto *p=s->process;p->terminate();
+    QTimer::singleShot(2500,p,[p]{if(p->state()!=QProcess::NotRunning)p->kill();});
+}
+void Backend::stop(const QString &id){auto *s=m_sessions.value(id);if(s)terminateSession(s);}
+void Backend::stopAll(){for(auto *s:m_sessions)terminateSession(s);}
+void Backend::clearFinished(){
+    for(auto id:QStringList(m_order)){auto *s=m_sessions.value(id);if(s&&!s->process){m_sessions.remove(id);m_order.removeAll(id);delete s;}}
+    emit sessionsChanged();
+}
+QString Backend::sessionLog(const QString &id)const{auto *s=m_sessions.value(id);return s?s->tail:QString();}

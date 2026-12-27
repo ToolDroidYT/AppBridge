@@ -1,0 +1,68 @@
+#pragma once
+#include <QObject>
+#include <QProcess>
+#include <QTimer>
+#include <QVariantList>
+#include <QHash>
+#include <functional>
+
+class Backend : public QObject {
+    Q_OBJECT
+    Q_PROPERTY(QVariantList devices READ devices NOTIFY devicesChanged)
+    Q_PROPERTY(QVariantList apps READ apps NOTIFY appsChanged)
+    Q_PROPERTY(QVariantList sessions READ sessions NOTIFY sessionsChanged)
+    Q_PROPERTY(QString kdeStatus READ kdeStatus NOTIFY kdeStatusChanged)
+    Q_PROPERTY(QString status READ status NOTIFY statusChanged)
+    Q_PROPERTY(QString serial READ serial NOTIFY serialChanged)
+    Q_PROPERTY(bool busy READ busy NOTIFY busyChanged)
+    Q_PROPERTY(bool ready READ ready NOTIFY readyChanged)
+public:
+    explicit Backend(QObject *parent=nullptr, int startupWaitMs=35000);
+    ~Backend() override;
+    QVariantList devices() const {return m_devices;}
+    QVariantList apps() const {return m_apps;}
+    QVariantList sessions() const;
+    QString kdeStatus() const {return m_kdeStatus;}
+    QString status() const {return m_status;}
+    QString serial() const {return m_serial;}
+    bool busy() const {return m_job != nullptr;}
+    bool ready() const {return m_ready;}
+    Q_INVOKABLE void initialize();
+    Q_INVOKABLE void refreshDevices();
+    Q_INVOKABLE void refreshKde();
+    Q_INVOKABLE void selectDevice(const QString &serial);
+    Q_INVOKABLE void discoverApps();
+    Q_INVOKABLE void pair(const QString &endpoint,const QString &code);
+    Q_INVOKABLE void connectWireless(const QString &endpoint);
+    Q_INVOKABLE void launch(const QString &package,const QString &name,int width,int height,int dpi,bool audio,bool keepActive);
+    Q_INVOKABLE void stop(const QString &id);
+    Q_INVOKABLE void stopAll();
+    Q_INVOKABLE void clearFinished();
+    Q_INVOKABLE QString sessionLog(const QString &id) const;
+signals:
+    void devicesChanged(); void appsChanged(); void sessionsChanged();
+    void kdeStatusChanged(); void statusChanged(); void serialChanged();
+    void busyChanged(); void readyChanged();
+private:
+    struct Session {
+        QString id, serial, package, name, state, path, tail;
+        QProcess *process=nullptr;
+        QTimer *watchdog=nullptr;
+        bool stopping=false, sawFrame=false;
+    };
+    using Completion=std::function<void(bool,QString)>;
+    void run(const QString &program,const QStringList &args,int timeout,Completion completion,const QByteArray &input={});
+    void updateStatus(const QString &s);
+    void append(Session *s,const QString &output);
+    void finishSession(Session *s,int code,QProcess::ExitStatus exit);
+    void terminateSession(Session *s);
+    bool selectedOnline() const;
+    QVariantList m_devices,m_apps;
+    QHash<QString,Session*> m_sessions;
+    QStringList m_order;
+    QString m_serial,m_status,m_kdeStatus="Checking KDE Connect…";
+    QProcess *m_job=nullptr;
+    bool m_ready=false,m_kdeBusy=false,m_closing=false,m_selectedOnce=false;
+    QTimer m_poll;
+    int m_startupWaitMs;
+};

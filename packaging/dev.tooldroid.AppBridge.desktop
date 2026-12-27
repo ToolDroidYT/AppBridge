@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=AppBridge
+Comment=Run Android apps in independent desktop windows
+Exec=appbridge
+Icon=dev.tooldroid.AppBridge
+Terminal=false
+Categories=Utility;Qt;KDE;
+StartupNotify=true
