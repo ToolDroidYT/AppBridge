@@ -9,7 +9,7 @@
     "build": "pnpm run build:debug",
     "build:debug": "pnpm run configure:debug && cmake --build build/debug",
     "build:release": "pnpm run configure:release && cmake --build build/release",
-    "run": "build/debug/appbridge",
+    "start": "build/debug/appbridge",
     "run:release": "build/release/appbridge",
     "test": "ctest --test-dir build/debug --output-on-failure",
     "test:release": "ctest --test-dir build/release --output-on-failure",

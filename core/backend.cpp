@@ -48,15 +48,27 @@ void Backend::run(const QString &program,const QStringList &args,int timeout,Com
     if(busy()||m_closing)return;
     auto *p=new QProcess(this);m_job=p;emit busyChanged();
     p->setProcessChannelMode(QProcess::MergedChannels);
+    // Device tools can emit output controlled by a connected device. Drain it
+    // continuously and cap the retained diagnostic text to avoid unbounded
+    // memory growth while preserving enough output for parsing and errors.
+    auto output=std::make_shared<QByteArray>();
+    constexpr qsizetype outputLimit=1024*1024;
     auto *timer=new QTimer(p);timer->setSingleShot(true);
-    auto finish=[this,p,timer,complete](bool ok,QString detail){
+    auto collect=[p,output,outputLimit]{
+        const auto chunk=p->readAll();
+        const auto remaining=outputLimit-output->size();
+        if(remaining>0)output->append(chunk.constData(),qMin<qsizetype>(remaining,chunk.size()));
+    };
+    auto finish=[this,p,timer,complete,output,collect](bool ok,QString detail){
         if(m_job!=p)return;
         timer->stop();
-        auto output=QString::fromUtf8(p->readAll());
-        if(!detail.isEmpty()) output=detail+"\n"+output;
+        collect();
+        auto text=QString::fromUtf8(*output);
+        if(!detail.isEmpty()) text=detail+"\n"+text;
         m_job=nullptr;p->deleteLater();emit busyChanged();
-        if(!m_closing)complete(ok,output);
+        if(!m_closing)complete(ok,text);
     };
+    connect(p,&QProcess::readyReadStandardOutput,this,collect);
     connect(p,&QProcess::finished,this,[finish,p](int code,QProcess::ExitStatus status){
         finish(code==0&&status==QProcess::NormalExit&&!p->property("timedOut").toBool(),p->property("timedOut").toBool()?QString("Command timed out"):(code==0?QString():QString("Exit code %1").arg(code)));
     });
@@ -177,7 +189,12 @@ void Backend::append(Session *s,const QString &out){
     QFile file(s->path);
     if(file.open(QIODevice::WriteOnly|QIODevice::Append)){
         file.setPermissions(QFileDevice::ReadOwner|QFileDevice::WriteOwner);
-        if(file.size()<2*1024*1024)file.write(out.toUtf8());
+        constexpr qint64 logLimit=2*1024*1024;
+        const auto remaining=logLimit-file.size();
+        if(remaining>0){
+            const auto bytes=out.toUtf8();
+            file.write(bytes.constData(),qMin<qint64>(remaining,bytes.size()));
+        }
     }
     if(!s->stopping&&!s->sawFrame&&Parse::firstFrameHint(s->tail)){
         s->sawFrame=true;s->watchdog->stop();s->state="Running (video initialized)";emit sessionsChanged();

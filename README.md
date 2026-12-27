@@ -16,7 +16,7 @@ With pnpm:
 ```sh
 pnpm run build:debug
 pnpm test
-pnpm run
+pnpm start
 ```
 
 Or build directly with CMake:
