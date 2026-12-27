@@ -23,11 +23,17 @@ Backend::Backend(QObject *parent,int startupWaitMs):QObject(parent),m_startupWai
 Backend::~Backend() {
     m_closing=true; m_poll.stop();
     if(m_job) {m_job->disconnect(this); m_job->kill(); m_job->waitForFinished(1000);}
-    for(auto *s:m_sessions) if(s->process) {
-        s->process->disconnect(this); s->process->terminate();
-    }
+    const bool keepAppsOnExit=QSettings().value("Preferences/keepAppsOnExit",false).toBool();
     for(auto *s:m_sessions) {
-        if(s->process && !s->process->waitForFinished(1200)) {s->process->kill();s->process->waitForFinished(500);}
+        if(s->process){
+            auto *process=s->process;
+            process->disconnect(this);
+            process->terminate();
+            if(!process->waitForFinished(1500)){process->kill();process->waitForFinished(500);}
+            if(keepAppsOnExit&&!s->launchArgs.isEmpty())QProcess::startDetached("scrcpy",s->launchArgs);
+            delete process;
+            s->process=nullptr;
+        }
         delete s;
     }
 }
@@ -43,7 +49,8 @@ QVariantMap Backend::preferences() const{
         {"displayDpi",qBound(80,settings.value("Preferences/displayDpi",160).toInt(),480)},
         {"fps",savedFps==30||savedFps==60||savedFps==90||savedFps==120?savedFps:60},
         {"audio",settings.value("Preferences/audio",false).toBool()},
-        {"keepActive",settings.value("Preferences/keepActive",false).toBool()}
+        {"keepActive",settings.value("Preferences/keepActive",false).toBool()},
+        {"keepAppsOnExit",settings.value("Preferences/keepAppsOnExit",false).toBool()}
     };
 }
 void Backend::savePreference(const QString &key,const QVariant &value){
@@ -58,7 +65,7 @@ void Backend::savePreference(const QString &key,const QVariant &value){
         if(fps!=30&&fps!=60&&fps!=90&&fps!=120)return;
         settings.setValue("Preferences/fps",fps);
     }
-    else if(key=="audio"||key=="keepActive")settings.setValue("Preferences/"+key,value.toBool());
+    else if(key=="audio"||key=="keepActive"||key=="keepAppsOnExit")settings.setValue("Preferences/"+key,value.toBool());
     else return;
     settings.sync();
     emit preferencesChanged();
@@ -254,6 +261,7 @@ void Backend::launch(const QString &package,const QString &name,int width,int he
     QStringList args={"--serial",s->serial,QString("--new-display=%1x%2/%3").arg(width).arg(height).arg(dpi),QString("--max-fps=%1").arg(fps),"--flex-display","--start-app="+package,"--no-vd-system-decorations","--display-ime-policy=local","--window-title="+s->name+" (Android)","--vd-name=AppBridge-"+s->id,"--verbosity=debug"};
     if(!audio)args<<"--no-audio";
     if(keepActive)args<<"--keep-active";
+    s->launchArgs=args;
     connect(p,&QProcess::readyReadStandardOutput,this,[this,s,p]{append(s,QString::fromUtf8(p->readAll()));});
     connect(p,&QProcess::finished,this,[this,s](int code,QProcess::ExitStatus ex){finishSession(s,code,ex);});
     connect(p,&QProcess::errorOccurred,this,[this,s,p](QProcess::ProcessError err){

@@ -50,6 +50,7 @@ signals:
 private:
     struct Session {
         QString id, serial, package, name, state, path, tail;
+        QStringList launchArgs;
         QProcess *process=nullptr;
         QTimer *watchdog=nullptr;
         bool stopping=false, sawFrame=false;

@@ -6,15 +6,33 @@ import org.kde.kirigami as Kirigami
 Kirigami.ApplicationWindow {
     id: root
     title: "AppBridge"
-    width: bridge.preferences.windowWidth
-    height: bridge.preferences.windowHeight
+    width: 1040
+    height: 740
     minimumWidth: 760
     minimumHeight: 600
-    onWidthChanged: bridge.savePreference("windowWidth", width)
-    onHeightChanged: bridge.savePreference("windowHeight", height)
+    property bool loadingWindowPreferences: true
+    onWidthChanged: if (!loadingWindowPreferences) bridge.savePreference("windowWidth", width)
+    onHeightChanged: if (!loadingWindowPreferences) bridge.savePreference("windowHeight", height)
+    Component.onCompleted: {
+        width = bridge.preferences.windowWidth
+        height = bridge.preferences.windowHeight
+        loadingWindowPreferences = false
+    }
     property string query: ""
     property bool includeSystem: false
     property string logId: ""
+    function optionModel(values, selected, defaultValue) {
+        const options = values.slice()
+        if (!options.includes(selected)) options.push(selected)
+        options.sort((a, b) => a - b)
+        return options.map(value => ({
+            value: value,
+            label: value + (value === defaultValue ? " (Default)" : (!values.includes(value) ? " (Custom)" : ""))
+        }))
+    }
+    property var widthOptions: optionModel([320, 360, 400, 440, 480, 540, 600, 640, 720, 768, 800, 854, 900, 960, 1024, 1080, 1152, 1200, 1280, 1366, 1440, 1600, 1680, 1920, 2160, 2560, 3840], Number(bridge.preferences.displayWidth), 1280)
+    property var heightOptions: optionModel([320, 360, 400, 440, 480, 540, 600, 640, 720, 768, 800, 854, 900, 960, 1024, 1080, 1200, 1280, 1440, 1600, 1920, 2160, 2400, 2560, 3840], Number(bridge.preferences.displayHeight), 800)
+    property var dpiOptions: optionModel([80, 90, 100, 110, 120, 130, 140, 150, 160, 170, 180, 190, 200, 220, 240, 260, 280, 300, 320, 340, 360, 380, 400, 420, 440, 460, 480], Number(bridge.preferences.displayDpi), 160)
     property var filteredApps: {
         let q = query.toLowerCase().trim()
         return bridge.apps.filter(a => (includeSystem || !a.system) &&
@@ -28,7 +46,7 @@ Kirigami.ApplicationWindow {
     pageStack.initialPage: Kirigami.Page {
         id: page
         function launchApp(pkg, name) {
-            bridge.launch(pkg, name, displayWidth.value, displayHeight.value, displayDpi.value, fps.currentValue, audio.checked, active.checked)
+            bridge.launch(pkg, name, displayWidthBox.currentValue, displayHeightBox.currentValue, dpi.currentValue, fps.currentValue, audio.checked, active.checked)
         }
         title: "Android applications"
         padding: Kirigami.Units.largeSpacing
@@ -86,6 +104,7 @@ Kirigami.ApplicationWindow {
                         Layout.preferredWidth: 152
                         Layout.minimumWidth: 152
                         Layout.maximumWidth: 152
+                        Layout.alignment: Qt.AlignBottom
                         enabled: bridge.ready && !bridge.busy && bridge.serial !== ""
                         onClicked: bridge.discoverApps()
                     }
@@ -105,13 +124,6 @@ Kirigami.ApplicationWindow {
                     wrapMode: Text.NoWrap
                     elide: Text.ElideRight
                 }
-                Controls.BusyIndicator {
-                    running: bridge.busy
-                    Layout.alignment: Qt.AlignVCenter
-                    implicitWidth: 24
-                    implicitHeight: 24
-                    opacity: running ? 1 : 0
-                }
                 Controls.Button {
                     text: "Retry setup"
                     Layout.preferredWidth: 112
@@ -120,6 +132,13 @@ Kirigami.ApplicationWindow {
                     opacity: bridge.ready ? 0 : 1
                     enabled: !bridge.ready && !bridge.busy
                     onClicked: bridge.initialize()
+                }
+                Controls.BusyIndicator {
+                    running: bridge.busy
+                    Layout.alignment: Qt.AlignVCenter
+                    implicitWidth: 24
+                    implicitHeight: 24
+                    opacity: running ? 1 : 0
                 }
             }
             RowLayout {
@@ -157,7 +176,14 @@ Kirigami.ApplicationWindow {
                                     required property var modelData
                                     width: ListView.view.width
                                     enabled: bridge.ready && bridge.serial !== "" && !bridge.busy
-                                    onClicked: page.launchApp(modelData.package,modelData.name)
+                                    Keys.onReturnPressed: event => {
+                                        if (enabled) page.launchApp(modelData.package, modelData.name)
+                                        event.accepted = true
+                                    }
+                                    Keys.onEnterPressed: event => {
+                                        if (enabled) page.launchApp(modelData.package, modelData.name)
+                                        event.accepted = true
+                                    }
                                     contentItem: RowLayout {
                                         Kirigami.Icon {
                                             source: modelData.system ? "preferences-system" : "application-x-executable"
@@ -170,6 +196,16 @@ Kirigami.ApplicationWindow {
                                             Controls.Label { text: modelData.package; color: Kirigami.Theme.disabledTextColor; Layout.fillWidth: true; elide: Text.ElideRight }
                                         }
                                         Kirigami.Icon { source: "window-new"; implicitWidth: 20; implicitHeight: 20 }
+                                    }
+                                    MouseArea {
+                                        anchors.fill: parent
+                                        enabled: appItem.enabled
+                                        acceptedButtons: Qt.LeftButton
+                                        hoverEnabled: true
+                                        cursorShape: Qt.PointingHandCursor
+                                        onDoubleClicked: mouse => page.launchApp(appItem.modelData.package, appItem.modelData.name)
+                                        Controls.ToolTip.text: "Double-click to launch"
+                                        Controls.ToolTip.visible: containsMouse
                                     }
                                 }
                             }
@@ -211,27 +247,58 @@ Kirigami.ApplicationWindow {
                             anchors.fill: parent
                             Controls.Label { text: "Initial resolution" }
                             RowLayout {
-                                Controls.SpinBox { id: displayWidth; from: 320; to: 3840; value: bridge.preferences.displayWidth; stepSize: 80; editable: true; onValueModified: bridge.savePreference("displayWidth", value); Layout.fillWidth: true }
+                                Layout.fillWidth: true
+                                Controls.ComboBox {
+                                    id: displayWidthBox
+                                    model: root.widthOptions
+                                    textRole: "label"
+                                    valueRole: "value"
+                                    currentIndex: Math.max(0, model.findIndex(option => option.value === bridge.preferences.displayWidth))
+                                    Layout.fillWidth: true
+                                    onActivated: index => bridge.savePreference("displayWidth", model[index].value)
+                                }
                                 Controls.Label { text: "×" }
-                                Controls.SpinBox { id: displayHeight; from: 320; to: 3840; value: bridge.preferences.displayHeight; stepSize: 80; editable: true; onValueModified: bridge.savePreference("displayHeight", value); Layout.fillWidth: true }
+                                Controls.ComboBox {
+                                    id: displayHeightBox
+                                    model: root.heightOptions
+                                    textRole: "label"
+                                    valueRole: "value"
+                                    currentIndex: Math.max(0, model.findIndex(option => option.value === bridge.preferences.displayHeight))
+                                    Layout.fillWidth: true
+                                    onActivated: index => bridge.savePreference("displayHeight", model[index].value)
+                                }
                             }
                             RowLayout {
-                                Controls.Label { text: "Density (DPI)"; Layout.fillWidth: true }
-                                Controls.SpinBox { id: displayDpi; from: 80; to: 480; value: bridge.preferences.displayDpi; stepSize: 20; editable: true; onValueModified: bridge.savePreference("displayDpi", value) }
-                            }
-                            RowLayout {
-                                Controls.Label { text: "Frame rate"; Layout.fillWidth: true }
+                                Layout.fillWidth: true
+                                spacing: Kirigami.Units.smallSpacing
+                                Controls.Label { text: "DPI" }
+                                Controls.ComboBox {
+                                    id: dpi
+                                    model: root.dpiOptions
+                                    textRole: "label"
+                                    valueRole: "value"
+                                    currentIndex: Math.max(0, model.findIndex(option => option.value === bridge.preferences.displayDpi))
+                                    Layout.preferredWidth: 120
+                                    Layout.minimumWidth: 120
+                                    Layout.maximumWidth: 120
+                                    onActivated: index => bridge.savePreference("displayDpi", model[index].value)
+                                }
+                                Item { Layout.fillWidth: true }
+                                Controls.Label { text: "FPS" }
                                 Controls.ComboBox {
                                     id: fps
                                     model: [30, 60, 90, 120]
                                     currentIndex: Math.max(0, model.indexOf(bridge.preferences.fps))
                                     displayText: currentValue + " FPS"
-                                    Layout.fillWidth: true
+                                    Layout.preferredWidth: 104
+                                    Layout.minimumWidth: 104
+                                    Layout.maximumWidth: 104
                                     onActivated: index => bridge.savePreference("fps", model[index])
                                 }
                             }
                             Controls.CheckBox { id: audio; text: "Forward audio"; checked: bridge.preferences.audio; onToggled: bridge.savePreference("audio", checked) }
                             Controls.CheckBox { id: active; text: "Keep device active"; checked: bridge.preferences.keepActive; onToggled: bridge.savePreference("keepActive", checked) }
+                            Controls.CheckBox { text: "Keep apps running on exit"; checked: bridge.preferences.keepAppsOnExit; onToggled: bridge.savePreference("keepAppsOnExit", checked) }
                         }
                     }
                     RowLayout {
