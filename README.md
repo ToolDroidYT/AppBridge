@@ -19,6 +19,8 @@ pnpm test
 pnpm start
 ```
 
+Build and launch the debug app in one step with `pnpm run debug`.
+
 Or build directly with CMake:
 
 ```sh
