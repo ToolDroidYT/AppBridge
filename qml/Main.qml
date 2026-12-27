@@ -81,8 +81,11 @@ Kirigami.ApplicationWindow {
                         }
                     }
                     Controls.Button {
-                        text: bridge.status.startsWith("Application discovery failed:") || bridge.status.startsWith("No app list parsed.") ? "Retry app discovery" : "Discover apps"
+                        text: bridge.status.startsWith("Application discovery failed:") || bridge.status.startsWith("No app list parsed.") ? "Retry apps" : "Discover apps"
                         icon.name: "view-refresh"
+                        Layout.preferredWidth: 152
+                        Layout.minimumWidth: 152
+                        Layout.maximumWidth: 152
                         enabled: bridge.ready && !bridge.busy && bridge.serial !== ""
                         onClicked: bridge.discoverApps()
                     }
@@ -90,24 +93,32 @@ Kirigami.ApplicationWindow {
             }
             RowLayout {
                 Layout.fillWidth: true
+                Layout.preferredHeight: Kirigami.Units.gridUnit * 1.8
+                Layout.minimumHeight: Kirigami.Units.gridUnit * 1.8
+                Layout.maximumHeight: Kirigami.Units.gridUnit * 1.8
                 Controls.Label {
                     text: bridge.status
                     textFormat: Text.PlainText
                     Layout.fillWidth: true
-                    wrapMode: Text.Wrap
-                    maximumLineCount: 3
+                    Layout.fillHeight: true
+                    verticalAlignment: Text.AlignVCenter
+                    wrapMode: Text.NoWrap
                     elide: Text.ElideRight
                 }
                 Controls.BusyIndicator {
                     running: bridge.busy
-                    visible: running
+                    Layout.alignment: Qt.AlignVCenter
                     implicitWidth: 24
                     implicitHeight: 24
+                    opacity: running ? 1 : 0
                 }
                 Controls.Button {
                     text: "Retry setup"
-                    visible: !bridge.ready
-                    enabled: !bridge.busy
+                    Layout.preferredWidth: 112
+                    Layout.minimumWidth: 112
+                    Layout.maximumWidth: 112
+                    opacity: bridge.ready ? 0 : 1
+                    enabled: !bridge.ready && !bridge.busy
                     onClicked: bridge.initialize()
                 }
             }
@@ -132,42 +143,44 @@ Kirigami.ApplicationWindow {
                             onToggled: root.includeSystem = checked
                         }
                     }
+                    Item {
+                        Layout.fillWidth: true
+                        Layout.fillHeight: true
+                        Controls.ScrollView {
+                            anchors.fill: parent
+                            clip: true
+                            ListView {
+                                id: appList
+                                model: root.filteredApps
+                                delegate: Controls.ItemDelegate {
+                                    id: appItem
+                                    required property var modelData
+                                    width: ListView.view.width
+                                    enabled: bridge.ready && bridge.serial !== "" && !bridge.busy
+                                    onClicked: page.launchApp(modelData.package,modelData.name)
+                                    contentItem: RowLayout {
+                                        Kirigami.Icon {
+                                            source: modelData.system ? "preferences-system" : "application-x-executable"
+                                            implicitWidth: 32; implicitHeight: 32
+                                        }
+                                        ColumnLayout {
+                                            Layout.fillWidth: true
+                                            spacing: 2
+                                            Controls.Label { text: modelData.name; textFormat: Text.PlainText; font.weight: Font.DemiBold; Layout.fillWidth: true; elide: Text.ElideRight }
+                                            Controls.Label { text: modelData.package; color: Kirigami.Theme.disabledTextColor; Layout.fillWidth: true; elide: Text.ElideRight }
+                                        }
+                                        Kirigami.Icon { source: "window-new"; implicitWidth: 20; implicitHeight: 20 }
+                                    }
+                                }
+                            }
+                        }
                         Kirigami.PlaceholderMessage {
-                            Layout.alignment: Qt.AlignHCenter
-                            Layout.maximumWidth: 320
-                            Layout.fillWidth: true
+                            anchors.centerIn: parent
+                            width: Math.min(parent.width - Kirigami.Units.largeSpacing * 2, 360)
                             visible: appList.count === 0
                             icon.name: "application-x-executable"
                             text: bridge.apps.length ? "No matching applications" : "Discover apps on your phone"
                             explanation: bridge.apps.length ? "Try another search or include system apps." : "Select an authorized ADB device to load its launchable applications."
-                        }
-                    Controls.ScrollView {
-                        Layout.fillWidth: true
-                        Layout.fillHeight: true
-                        clip: true
-                        ListView {
-                            id: appList
-                            model: root.filteredApps
-                            delegate: Controls.ItemDelegate {
-                                id: appItem
-                                required property var modelData
-                                width: ListView.view.width
-                                enabled: bridge.ready && bridge.serial !== "" && !bridge.busy
-                                onClicked: page.launchApp(modelData.package,modelData.name)
-                                contentItem: RowLayout {
-                                    Kirigami.Icon {
-                                        source: modelData.system ? "preferences-system" : "application-x-executable"
-                                        implicitWidth: 32; implicitHeight: 32
-                                    }
-                                    ColumnLayout {
-                                        Layout.fillWidth: true
-                                        spacing: 2
-                                        Controls.Label { text: modelData.name; textFormat: Text.PlainText; font.weight: Font.DemiBold; Layout.fillWidth: true; elide: Text.ElideRight }
-                                        Controls.Label { text: modelData.package; color: Kirigami.Theme.disabledTextColor; Layout.fillWidth: true; elide: Text.ElideRight }
-                                    }
-                                    Kirigami.Icon { source: "window-new"; implicitWidth: 20; implicitHeight: 20 }
-                                }
-                            }
                         }
                     }
                     RowLayout {
@@ -264,7 +277,12 @@ Kirigami.ApplicationWindow {
                                     Controls.Label {
                                         text: modelData.state
                                         Layout.fillWidth: true
-                                        wrapMode: Text.Wrap
+                                        Layout.preferredHeight: Kirigami.Units.gridUnit * 1.4
+                                        Layout.minimumHeight: Kirigami.Units.gridUnit * 1.4
+                                        Layout.maximumHeight: Kirigami.Units.gridUnit * 1.4
+                                        verticalAlignment: Text.AlignVCenter
+                                        wrapMode: Text.NoWrap
+                                        elide: Text.ElideRight
                                     }
                                     RowLayout {
                                         Layout.fillWidth: true
@@ -328,7 +346,7 @@ Kirigami.ApplicationWindow {
                     enabled: !bridge.busy && connectEndpoint.text.length > 0
                     onClicked: bridge.connectWireless(connectEndpoint.text.trim())
                 }
-                Controls.Label { text: bridge.status; textFormat: Text.PlainText; wrapMode: Text.Wrap; Layout.fillWidth: true }
+                Controls.Label { text: bridge.status; textFormat: Text.PlainText; wrapMode: Text.NoWrap; elide: Text.ElideRight; Layout.preferredHeight: Kirigami.Units.gridUnit * 1.4; Layout.fillWidth: true }
             }
         }
         Controls.Dialog {
