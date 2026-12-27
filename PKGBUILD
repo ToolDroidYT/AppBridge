@@ -6,7 +6,7 @@ arch=('x86_64' 'aarch64')
 license=('MIT')
 depends=('qt6-base' 'qt6-declarative' 'python' 'kirigami' 'scrcpy>=5.1' 'android-tools')
 makedepends=('cmake' 'ninja')
-optdepends=('kdeconnect: paired-device discovery' 'qqc2-desktop-style: native Plasma Quick Controls style' 'android-udev: optional USB device rules' 'android-sdk-build-tools: extract Android app launcher icons with aapt2 (AUR)')
+optdepends=('qqc2-desktop-style: native Plasma Quick Controls style' 'android-udev: optional USB device rules' 'android-sdk-build-tools: extract Android app launcher icons with aapt2 (AUR)')
 # Local source distribution: run makepkg from the extracted AppBridge directory.
 source=()
 sha256sums=()
