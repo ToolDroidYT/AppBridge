@@ -28,19 +28,17 @@ Backend::~Backend() {
         if(s->process){
             auto *process=s->process;
             process->disconnect(this);
-            process->terminate();
-            if(!process->waitForFinished(1500)){process->kill();process->waitForFinished(500);}
-            if(keepAppsOnExit&&!s->launchArgs.isEmpty()){
-                QProcess detached;
-                detached.setProgram("scrcpy");
-                detached.setArguments(s->launchArgs);
-                detached.setStandardInputFile(QProcess::nullDevice());
-                detached.setStandardOutputFile(QProcess::nullDevice());
-                detached.setStandardErrorFile(QProcess::nullDevice());
-                detached.startDetached();
+            if(keepAppsOnExit){
+                // Keep the existing process and virtual display alive. Its
+                // output is file-backed so it does not hold the terminal open.
+                process->setParent(nullptr);
+                s->process=nullptr;
+            }else{
+                process->terminate();
+                if(!process->waitForFinished(1500)){process->kill();process->waitForFinished(500);}
+                delete process;
+                s->process=nullptr;
             }
-            delete process;
-            s->process=nullptr;
         }
         delete s;
     }
@@ -249,6 +247,16 @@ void Backend::append(Session *s,const QString &out){
         s->sawFrame=true;s->watchdog->stop();s->state="Running (video initialized)";emit sessionsChanged();
     }
 }
+void Backend::readSessionOutput(Session *s,bool drainAll){
+    QFile file(s->streamPath);
+    if(!file.open(QIODevice::ReadOnly)||!file.seek(s->streamOffset))return;
+    do{
+        const auto chunk=file.read(64*1024);
+        if(chunk.isEmpty())break;
+        s->streamOffset=file.pos();
+        append(s,QString::fromUtf8(chunk));
+    }while(drainAll);
+}
 void Backend::launch(const QString &package,const QString &name,int width,int height,int dpi,int fps,bool audio,bool keepActive){
     if(!m_ready||!selectedOnline()){updateStatus("Select an authorized ADB device before launching.");return;}
     if(!Parse::package(package)||width<320||width>3840||height<320||height>3840||dpi<80||dpi>480||(fps!=30&&fps!=60&&fps!=90&&fps!=120)){
@@ -262,15 +270,17 @@ void Backend::launch(const QString &package,const QString &name,int width,int he
     if(!QDir().mkpath(dir)){delete s;updateStatus("Cannot create session log directory.");return;}
     QFile::setPermissions(dir,QFileDevice::ReadOwner|QFileDevice::WriteOwner|QFileDevice::ExeOwner);
     s->path=dir+"/"+s->id+".log";
+    s->streamPath=dir+"/"+s->id+".scrcpy.log";
     s->process=new QProcess(this);s->process->setProcessChannelMode(QProcess::MergedChannels);
+    s->process->setStandardOutputFile(s->streamPath,QIODevice::Append);
     s->watchdog=new QTimer(s->process);s->watchdog->setSingleShot(true);
+    s->logPoller=new QTimer(s->process);s->logPoller->setInterval(200);
     auto *p=s->process;
     m_sessions.insert(s->id,s);m_order.prepend(s->id);emit sessionsChanged();
     QStringList args={"--serial",s->serial,QString("--new-display=%1x%2/%3").arg(width).arg(height).arg(dpi),QString("--max-fps=%1").arg(fps),"--flex-display","--start-app="+package,"--no-vd-system-decorations","--display-ime-policy=local","--window-title="+s->name+" (Android)","--vd-name=AppBridge-"+s->id,"--verbosity=debug"};
     if(!audio)args<<"--no-audio";
     if(keepActive)args<<"--keep-active";
-    s->launchArgs=args;
-    connect(p,&QProcess::readyReadStandardOutput,this,[this,s,p]{append(s,QString::fromUtf8(p->readAll()));});
+    connect(s->logPoller,&QTimer::timeout,this,[this,s]{readSessionOutput(s);});
     connect(p,&QProcess::finished,this,[this,s](int code,QProcess::ExitStatus ex){finishSession(s,code,ex);});
     connect(p,&QProcess::errorOccurred,this,[this,s,p](QProcess::ProcessError err){
         if(err==QProcess::FailedToStart){append(s,p->errorString()+"\n");finishSession(s,-1,QProcess::CrashExit);}
@@ -278,7 +288,7 @@ void Backend::launch(const QString &package,const QString &name,int width,int he
     connect(s->watchdog,&QTimer::timeout,this,[this,s]{
         if(!s->process||s->stopping||s->sawFrame)return;
         // Drain any pending output before declaring initialization unconfirmed.
-        append(s,QString::fromUtf8(s->process->readAll()));
+        readSessionOutput(s,true);
         if(s->sawFrame)return;
         s->state="Video unconfirmed — process active";
         append(s,"\nAppBridge: no texture initialization log received within the startup observation period. Keeping the process active; use Stop if no window appeared.\n");
@@ -289,6 +299,7 @@ void Backend::launch(const QString &package,const QString &name,int width,int he
     // Without stdbuf, fall back to direct execution; the observation timer is advisory.
     const auto stdbuf=QStandardPaths::findExecutable("stdbuf");
     s->watchdog->start(m_startupWaitMs);
+    s->logPoller->start();
     if(stdbuf.isEmpty()){
         p->start("scrcpy",args);
     }else{
@@ -300,7 +311,7 @@ void Backend::launch(const QString &package,const QString &name,int width,int he
 }
 void Backend::finishSession(Session *s,int code,QProcess::ExitStatus ex){
     auto *p=s->process;if(!p)return;
-    append(s,QString::fromUtf8(p->readAll()));s->watchdog->stop();
+    readSessionOutput(s,true);s->watchdog->stop();s->logPoller->stop();
     s->state=s->stopping?"Stopped":(ex==QProcess::NormalExit&&code==0?"Closed":QString("Failed (exit %1)").arg(code));
     append(s,"\nAppBridge: "+s->state+"\n");
     p->disconnect(this);p->deleteLater();s->process=nullptr;s->watchdog=nullptr;emit sessionsChanged();

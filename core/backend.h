@@ -50,15 +50,18 @@ signals:
 private:
     struct Session {
         QString id, serial, package, name, state, path, tail;
-        QStringList launchArgs;
+        QString streamPath;
+        qint64 streamOffset=0;
         QProcess *process=nullptr;
         QTimer *watchdog=nullptr;
+        QTimer *logPoller=nullptr;
         bool stopping=false, sawFrame=false;
     };
     using Completion=std::function<void(bool,QString)>;
     void run(const QString &program,const QStringList &args,int timeout,Completion completion,const QByteArray &input={});
     void updateStatus(const QString &s);
     void append(Session *s,const QString &output);
+    void readSessionOutput(Session *s,bool drainAll=false);
     void finishSession(Session *s,int code,QProcess::ExitStatus exit);
     void terminateSession(Session *s);
     bool selectedOnline() const;
