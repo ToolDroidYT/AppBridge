@@ -26,3 +26,4 @@ sudo pacman -U appbridge-0.1.1-1-x86_64.pkg.tar.zst
 Enable USB or wireless debugging on Android, connect and authorize the device, then select it in AppBridge. Discover installed apps or enter a package name to launch one.
 
 ![AppBridge app list and display settings](docs/screenshots/appbridge-app-list.png)
+![Multiple Android apps running in separate AppBridge windows](docs/screenshots/appbridge-multiple-scrcpy-windows.png)
