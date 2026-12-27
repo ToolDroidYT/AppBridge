@@ -1,0 +1,22 @@
+{
+  "name": "appbridge",
+  "version": "0.1.1",
+  "private": true,
+  "packageManager": "pnpm@10.0.0",
+  "scripts": {
+    "configure:debug": "cmake -S . -B build/debug -G Ninja -DCMAKE_BUILD_TYPE=Debug -DCMAKE_EXPORT_COMPILE_COMMANDS=ON -DBUILD_TESTING=ON",
+    "configure:release": "cmake -S . -B build/release -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_EXPORT_COMPILE_COMMANDS=ON -DBUILD_TESTING=ON",
+    "build": "pnpm run build:debug",
+    "build:debug": "pnpm run configure:debug && cmake --build build/debug",
+    "build:release": "pnpm run configure:release && cmake --build build/release",
+    "run": "build/debug/appbridge",
+    "run:release": "build/release/appbridge",
+    "test": "ctest --test-dir build/debug --output-on-failure",
+    "test:release": "ctest --test-dir build/release --output-on-failure",
+    "format": "clang-format -i core/*.cpp core/*.h tests/*.cpp",
+    "format:check": "clang-format --dry-run --Werror core/*.cpp core/*.h tests/*.cpp",
+    "lint": "clang-tidy -p build/debug core/*.cpp tests/*.cpp",
+    "package:arch": "makepkg -si",
+    "clean": "cmake -E rm -rf build"
+  }
+}
