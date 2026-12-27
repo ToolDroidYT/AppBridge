@@ -28,7 +28,7 @@ Kirigami.ApplicationWindow {
     pageStack.initialPage: Kirigami.Page {
         id: page
         function launchApp(pkg, name) {
-            bridge.launch(pkg, name, displayWidth.value, displayHeight.value, displayDpi.value, audio.checked, active.checked)
+            bridge.launch(pkg, name, displayWidth.value, displayHeight.value, displayDpi.value, fps.currentValue, audio.checked, active.checked)
         }
         title: "Android applications"
         padding: Kirigami.Units.largeSpacing
@@ -205,6 +205,17 @@ Kirigami.ApplicationWindow {
                             RowLayout {
                                 Controls.Label { text: "Density (DPI)"; Layout.fillWidth: true }
                                 Controls.SpinBox { id: displayDpi; from: 80; to: 480; value: bridge.preferences.displayDpi; stepSize: 20; editable: true; onValueModified: bridge.savePreference("displayDpi", value) }
+                            }
+                            RowLayout {
+                                Controls.Label { text: "Frame rate"; Layout.fillWidth: true }
+                                Controls.ComboBox {
+                                    id: fps
+                                    model: [30, 60, 90, 120]
+                                    currentIndex: Math.max(0, model.indexOf(bridge.preferences.fps))
+                                    displayText: currentValue + " FPS"
+                                    Layout.fillWidth: true
+                                    onActivated: index => bridge.savePreference("fps", model[index])
+                                }
                             }
                             Controls.CheckBox { id: audio; text: "Forward audio"; checked: bridge.preferences.audio; onToggled: bridge.savePreference("audio", checked) }
                             Controls.CheckBox { id: active; text: "Keep device active"; checked: bridge.preferences.keepActive; onToggled: bridge.savePreference("keepActive", checked) }

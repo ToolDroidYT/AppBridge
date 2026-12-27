@@ -34,12 +34,14 @@ Backend::~Backend() {
 void Backend::updateStatus(const QString &s){m_status=s;emit statusChanged();}
 QVariantMap Backend::preferences() const{
     QSettings settings;
+    const int savedFps=settings.value("Preferences/fps",60).toInt();
     return {
         {"windowWidth",qBound(760,settings.value("Preferences/windowWidth",1040).toInt(),10000)},
         {"windowHeight",qBound(600,settings.value("Preferences/windowHeight",740).toInt(),10000)},
         {"displayWidth",qBound(320,settings.value("Preferences/displayWidth",1280).toInt(),3840)},
         {"displayHeight",qBound(320,settings.value("Preferences/displayHeight",800).toInt(),3840)},
         {"displayDpi",qBound(80,settings.value("Preferences/displayDpi",160).toInt(),480)},
+        {"fps",savedFps==30||savedFps==60||savedFps==90||savedFps==120?savedFps:60},
         {"audio",settings.value("Preferences/audio",false).toBool()},
         {"keepActive",settings.value("Preferences/keepActive",false).toBool()}
     };
@@ -51,6 +53,11 @@ void Backend::savePreference(const QString &key,const QVariant &value){
     else if(key=="displayWidth")settings.setValue("Preferences/displayWidth",qBound(320,value.toInt(),3840));
     else if(key=="displayHeight")settings.setValue("Preferences/displayHeight",qBound(320,value.toInt(),3840));
     else if(key=="displayDpi")settings.setValue("Preferences/displayDpi",qBound(80,value.toInt(),480));
+    else if(key=="fps"){
+        const int fps=value.toInt();
+        if(fps!=30&&fps!=60&&fps!=90&&fps!=120)return;
+        settings.setValue("Preferences/fps",fps);
+    }
     else if(key=="audio"||key=="keepActive")settings.setValue("Preferences/"+key,value.toBool());
     else return;
     settings.sync();
@@ -227,10 +234,10 @@ void Backend::append(Session *s,const QString &out){
         s->sawFrame=true;s->watchdog->stop();s->state="Running (video initialized)";emit sessionsChanged();
     }
 }
-void Backend::launch(const QString &package,const QString &name,int width,int height,int dpi,bool audio,bool keepActive){
+void Backend::launch(const QString &package,const QString &name,int width,int height,int dpi,int fps,bool audio,bool keepActive){
     if(!m_ready||!selectedOnline()){updateStatus("Select an authorized ADB device before launching.");return;}
-    if(!Parse::package(package)||width<320||width>3840||height<320||height>3840||dpi<80||dpi>480){
-        updateStatus("Invalid package, display size or DPI.");return;
+    if(!Parse::package(package)||width<320||width>3840||height<320||height>3840||dpi<80||dpi>480||(fps!=30&&fps!=60&&fps!=90&&fps!=120)){
+        updateStatus("Invalid package, display size, DPI or frame rate.");return;
     }
     for(auto *s:m_sessions)if(s->process&&s->serial==m_serial&&s->package==package){updateStatus("This app already has a managed session.");return;}
     auto *s=new Session;
@@ -244,7 +251,7 @@ void Backend::launch(const QString &package,const QString &name,int width,int he
     s->watchdog=new QTimer(s->process);s->watchdog->setSingleShot(true);
     auto *p=s->process;
     m_sessions.insert(s->id,s);m_order.prepend(s->id);emit sessionsChanged();
-    QStringList args={"--serial",s->serial,QString("--new-display=%1x%2/%3").arg(width).arg(height).arg(dpi),"--flex-display","--start-app="+package,"--no-vd-system-decorations","--display-ime-policy=local","--window-title="+s->name+" (Android)","--vd-name=AppBridge-"+s->id,"--verbosity=debug"};
+    QStringList args={"--serial",s->serial,QString("--new-display=%1x%2/%3").arg(width).arg(height).arg(dpi),QString("--max-fps=%1").arg(fps),"--flex-display","--start-app="+package,"--no-vd-system-decorations","--display-ime-policy=local","--window-title="+s->name+" (Android)","--vd-name=AppBridge-"+s->id,"--verbosity=debug"};
     if(!audio)args<<"--no-audio";
     if(keepActive)args<<"--keep-active";
     connect(p,&QProcess::readyReadStandardOutput,this,[this,s,p]{append(s,QString::fromUtf8(p->readAll()));});

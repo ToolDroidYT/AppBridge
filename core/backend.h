@@ -37,7 +37,7 @@ public:
     Q_INVOKABLE void savePreference(const QString &key,const QVariant &value);
     Q_INVOKABLE void pair(const QString &endpoint,const QString &code);
     Q_INVOKABLE void connectWireless(const QString &endpoint);
-    Q_INVOKABLE void launch(const QString &package,const QString &name,int width,int height,int dpi,bool audio,bool keepActive);
+    Q_INVOKABLE void launch(const QString &package,const QString &name,int width,int height,int dpi,int fps,bool audio,bool keepActive);
     Q_INVOKABLE void stop(const QString &id);
     Q_INVOKABLE void stopAll();
     Q_INVOKABLE void clearFinished();
