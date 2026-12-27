@@ -30,7 +30,15 @@ Backend::~Backend() {
             process->disconnect(this);
             process->terminate();
             if(!process->waitForFinished(1500)){process->kill();process->waitForFinished(500);}
-            if(keepAppsOnExit&&!s->launchArgs.isEmpty())QProcess::startDetached("scrcpy",s->launchArgs);
+            if(keepAppsOnExit&&!s->launchArgs.isEmpty()){
+                QProcess detached;
+                detached.setProgram("scrcpy");
+                detached.setArguments(s->launchArgs);
+                detached.setStandardInputFile(QProcess::nullDevice());
+                detached.setStandardOutputFile(QProcess::nullDevice());
+                detached.setStandardErrorFile(QProcess::nullDevice());
+                detached.startDetached();
+            }
             delete process;
             s->process=nullptr;
         }
