@@ -67,6 +67,17 @@ QVariantList apps(const QString &s) {
     });
     return out;
 }
+QStringList gsconnectDeviceNames(const QList<QVariantMap> &objects) {
+    QStringList names;
+    for (const auto &interfaces : objects) {
+        const auto device = interfaces.value("org.gnome.Shell.Extensions.GSConnect.Device").toMap();
+        if (device.value("Connected").toBool() && device.value("Paired").toBool()) {
+            const auto name = device.value("Name").toString().trimmed();
+            if (!name.isEmpty() && !names.contains(name)) names.append(name);
+        }
+    }
+    return names;
+}
 bool firstFrameHint(const QString &s) {
     static const QRegularExpression re(R"(\bTexture(?:\s*\([^\r\n)]*\))?\s*:\s*\d+\s*x\s*\d+)", QRegularExpression::CaseInsensitiveOption);
     return re.match(s).hasMatch();

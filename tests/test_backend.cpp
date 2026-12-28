@@ -1,12 +1,18 @@
 #include <QtTest>
 #include <QTemporaryDir>
 #include <QFile>
+#include <QProcessEnvironment>
 #include <QStandardPaths>
 #include "backend.h"
+#include "environment.h"
 #include "parsers.h"
 
 class BackendTest:public QObject{
     Q_OBJECT
+    static void restoreEnv(const char *name,const QByteArray &value){
+        if(value.isNull())qunsetenv(name);
+        else qputenv(name,value);
+    }
 private slots:
     void parsers(){
         QVERIFY(Parse::supportedVersion("scrcpy 5.1 <https://github.com/Genymobile/scrcpy>"));
@@ -31,9 +37,102 @@ private slots:
         QVERIFY(Parse::firstFrameHint("INFO: Texture (D3D11VA): 1280x800"));
         QVERIFY(!Parse::firstFrameHint("INFO: Texture (VA-API): unavailable"));
         QVERIFY(!Parse::firstFrameHint("INFO: Renderer: opengl"));
+
+        // GSConnect GetManagedObjects reply: one reachable device, one offline,
+        // one unpaired, and one unrelated interface object.
+        auto gs=Parse::gsconnectDeviceNames({
+            {{"org.gnome.Shell.Extensions.GSConnect.Device",QVariantMap{{"Connected",true},{"Paired",true},{"Name","Pixel 9"}}}},
+            {{"org.gnome.Shell.Extensions.GSConnect.Device",QVariantMap{{"Connected",false},{"Paired",true},{"Name","Offline Phone"}}}},
+            {{"org.gnome.Shell.Extensions.GSConnect.Device",QVariantMap{{"Connected",true},{"Paired",false},{"Name","Unpaired"}}}},
+            {{"org.freedesktop.DBus.Properties",QVariantMap{{"Name","Not A Device"}}}}
+        });
+        QCOMPARE(gs,QStringList{"Pixel 9"});
+    }
+    void environment(){
+        const auto oldType=qgetenv("XDG_SESSION_TYPE");
+        const auto oldDesktop=qgetenv("XDG_CURRENT_DESKTOP");
+        const auto oldWayland=qgetenv("WAYLAND_DISPLAY");
+        const auto oldSdl=qgetenv("SDL_VIDEODRIVER");
+
+        qputenv("XDG_SESSION_TYPE","wayland");
+        qputenv("XDG_CURRENT_DESKTOP","GNOME");
+        qputenv("WAYLAND_DISPLAY","wayland-0");
+        qunsetenv("SDL_VIDEODRIVER");
+        auto s=Env::detectSession();
+        QCOMPARE(s.type,QString("wayland"));
+        QCOMPARE(s.desktop,QString("GNOME"));
+        QVERIFY(s.wayland());
+        QCOMPARE(Env::formatSession(s),QString("Wayland · GNOME"));
+        QCOMPARE(Env::scrcpyProcessEnvironment(s).value("SDL_VIDEODRIVER"),QString("wayland"));
+
+        qputenv("XDG_CURRENT_DESKTOP","Hyprland:niri");
+        QCOMPARE(Env::detectSession().desktop,QString("Hyprland"));
+        qputenv("XDG_CURRENT_DESKTOP","ubuntu:GNOME");
+        QCOMPARE(Env::detectSession().desktop,QString("GNOME"));
+
+        // GNOME Wayland has no server-side decorations. libdecor keeps the
+        // native Wayland window; otherwise XWayland keeps windows framed.
+        qputenv("XDG_CURRENT_DESKTOP","ubuntu:GNOME");
+        auto gnome=Env::detectSession();
+        QVERIFY(!Env::desktopSupportsServerSideDecorations(gnome));
+        auto plan=Env::planScrcpyWindow(gnome,true,true);
+        QCOMPARE(plan.environment.value("SDL_VIDEODRIVER"),QString("wayland"));
+        QCOMPARE(plan.environment.value("SDL_VIDEO_WAYLAND_ALLOW_LIBDECOR"),QString("1"));
+        QVERIFY(plan.summary.contains("libdecor"));
+        plan=Env::planScrcpyWindow(gnome,false,true);
+        QCOMPARE(plan.environment.value("SDL_VIDEODRIVER"),QString("x11"));
+        QVERIFY(plan.summary.contains("XWayland"));
+        plan=Env::planScrcpyWindow(gnome,false,false);
+        QCOMPARE(plan.environment.value("SDL_VIDEODRIVER"),QString("wayland"));
+        QVERIFY(plan.summary.contains("libdecor"));
+
+        // KWin/Hyprland compositors support server-side decorations, so they
+        // stay on native Wayland even without libdecor or XWayland.
+        qputenv("XDG_CURRENT_DESKTOP","Hyprland");
+        auto hypr=Env::detectSession();
+        QVERIFY(Env::desktopSupportsServerSideDecorations(hypr));
+        plan=Env::planScrcpyWindow(hypr,false,false);
+        QCOMPARE(plan.environment.value("SDL_VIDEODRIVER"),QString("wayland"));
+        QVERIFY(plan.summary.contains("SDL_VIDEODRIVER=wayland"));
+
+        // libdecor detection checks the supplied library directories.
+        QTemporaryDir decorDir;QVERIFY(decorDir.isValid());
+        QVERIFY(!Env::libdecorAvailable({decorDir.path()}));
+        { QFile lib(decorDir.filePath("libdecor-0.so.0"));QVERIFY(lib.open(QIODevice::WriteOnly)); }
+        QVERIFY(Env::libdecorAvailable({decorDir.path()}));
+
+        // Explicit user override takes precedence over the Wayland default.
+        qputenv("SDL_VIDEODRIVER","x11");
+        QCOMPARE(Env::scrcpyProcessEnvironment(s).value("SDL_VIDEODRIVER"),QString("x11"));
+        QCOMPARE(Env::scrcpyProcessEnvironment(gnome).value("SDL_VIDEODRIVER"),QString("x11"));
+        QVERIFY(Env::planScrcpyWindow(gnome,false,true).summary.contains("keeping user"));
+        qunsetenv("SDL_VIDEODRIVER");
+
+        qputenv("XDG_SESSION_TYPE","x11");
+        qputenv("XDG_CURRENT_DESKTOP","KDE");
+        qunsetenv("WAYLAND_DISPLAY");
+        s=Env::detectSession();
+        QCOMPARE(s.type,QString("x11"));
+        QCOMPARE(s.desktop,QString("KDE"));
+        QVERIFY(!s.wayland());
+        QCOMPARE(Env::formatSession(s),QString("X11 · KDE"));
+        QVERIFY(!Env::scrcpyProcessEnvironment(s).contains("SDL_VIDEODRIVER"));
+
+        restoreEnv("XDG_SESSION_TYPE",oldType);
+        restoreEnv("XDG_CURRENT_DESKTOP",oldDesktop);
+        restoreEnv("WAYLAND_DISPLAY",oldWayland);
+        restoreEnv("SDL_VIDEODRIVER",oldSdl);
     }
     void mockLifecycle(){
         QTemporaryDir tmp;QVERIFY(tmp.isValid());
+        const auto oldType=qgetenv("XDG_SESSION_TYPE");
+        const auto oldDesktop=qgetenv("XDG_CURRENT_DESKTOP");
+        const auto oldWayland=qgetenv("WAYLAND_DISPLAY");
+        const auto oldSdl=qgetenv("SDL_VIDEODRIVER");
+        qputenv("XDG_SESSION_TYPE","wayland");
+        qputenv("XDG_CURRENT_DESKTOP","Hyprland");
+        qputenv("WAYLAND_DISPLAY","wayland-test");
+        qunsetenv("SDL_VIDEODRIVER");
         auto oldPath=qgetenv("PATH");qputenv("PATH",tmp.path().toUtf8()+":"+oldPath);
         QStandardPaths::setTestModeEnabled(true);
         auto write=[&](const QString &name,const QByteArray &content){
@@ -55,7 +154,9 @@ case "$*" in
 *--list-apps*) printf '[server] INFO: List of apps:\n - Chrome                      com.android.chrome\n';;
 *--start-app=com.example.fail*) echo 'ERROR: simulated launch failure'; exit 7;;
 *--start-app=com.example.silent*) exec sleep 60;;
-*--start-app=*) echo 'INFO: Texture (VA-API): 1280x800'; exec sleep 60;;
+*--start-app=*)
+  [ "$SDL_VIDEODRIVER" = wayland ] || { echo 'ERROR: expected SDL_VIDEODRIVER=wayland'; exit 9; }
+  echo 'INFO: Texture (VA-API): 1280x800'; exec sleep 60;;
 *) exit 1;;
 esac
 )"));
@@ -88,6 +189,10 @@ esac
             QVERIFY(b.sessionLog(b.sessions().first().toMap().value("id").toString()).contains("simulated launch failure"));
         }
         qputenv("PATH",oldPath);
+        restoreEnv("XDG_SESSION_TYPE",oldType);
+        restoreEnv("XDG_CURRENT_DESKTOP",oldDesktop);
+        restoreEnv("WAYLAND_DISPLAY",oldWayland);
+        restoreEnv("SDL_VIDEODRIVER",oldSdl);
     }
 };
 QTEST_GUILESS_MAIN(BackendTest)
