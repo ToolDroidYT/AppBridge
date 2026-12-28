@@ -21,6 +21,19 @@ Arch package: [download AppBridge 0.1.1 for x86_64](https://github.com/ToolDroid
 sudo pacman -U appbridge-0.1.1-1-x86_64.pkg.tar.zst
 ```
 
+### Arch Linux development package
+
+The AUR-compatible VCS recipe can be installed directly from this repository until AUR publication:
+
+```sh
+sudo pacman -S --needed base-devel git
+git clone https://github.com/ToolDroidYT/AppBridge.git
+cd AppBridge/packaging/aur/appbridge-git
+makepkg -si
+```
+
+See [AUR packaging and maintenance](packaging/aur/README.md) for publishing and validation instructions.
+
 ## Use
 
 Enable USB or wireless debugging on Android, connect and authorize the device, then select it in AppBridge. Discover installed apps or enter a package name to launch one.

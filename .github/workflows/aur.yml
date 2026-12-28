@@ -1,0 +1,45 @@
+name: AUR package validation
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  appbridge-git:
+    runs-on: ubuntu-latest
+    container:
+      image: archlinux:base-devel
+    steps:
+      - name: Install packaging tools
+        run: pacman -Syu --noconfirm --needed git sudo namcap
+      - uses: actions/checkout@v4
+
+      - name: Prepare unprivileged package builder
+        run: |
+          useradd -m builder
+          printf 'builder ALL=(root) NOPASSWD: /usr/bin/pacman\n' > /etc/sudoers.d/builder
+          chmod 0440 /etc/sudoers.d/builder
+          install -d -o builder -g builder /tmp/appbridge-aur
+          cp -a packaging/aur/appbridge-git/. /tmp/appbridge-aur/
+          chown -R builder:builder /tmp/appbridge-aur
+
+      - name: Validate metadata and build
+        run: |
+          cd /tmp/appbridge-aur
+          runuser -u builder -- bash -c 'makepkg --printsrcinfo > /tmp/appbridge-srcinfo'
+          diff -u .SRCINFO /tmp/appbridge-srcinfo
+          runuser -u builder -- makepkg --syncdeps --noconfirm --cleanbuild
+          namcap PKGBUILD
+          namcap ./*.pkg.tar.zst
+
+      - name: Upload Arch package
+        uses: actions/upload-artifact@v4
+        with:
+          name: appbridge-git-x86_64
+          path: /tmp/appbridge-aur/*.pkg.tar.zst
+          if-no-files-found: error

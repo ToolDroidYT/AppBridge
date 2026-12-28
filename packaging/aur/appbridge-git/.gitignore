@@ -1,0 +1,5 @@
+/src/
+/pkg/
+/AppBridge/
+*.pkg.tar.*
+*.log

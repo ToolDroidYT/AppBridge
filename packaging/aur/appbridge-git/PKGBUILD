@@ -1,0 +1,43 @@
+# Maintainer: ToolDroidYT
+# SPDX-License-Identifier: 0BSD
+
+pkgname=appbridge-git
+pkgver=0.1.1.r1.gfb55015
+pkgrel=1
+pkgdesc='KDE-native launcher for independent Android app streaming windows'
+arch=('x86_64')
+url='https://github.com/ToolDroidYT/AppBridge'
+license=('MIT')
+depends=('qt6-base' 'qt6-declarative' 'python' 'kirigami' 'scrcpy>=5.1' 'android-tools')
+makedepends=('cmake' 'ninja' 'git')
+optdepends=(
+  'qqc2-desktop-style: native Plasma Quick Controls style'
+  'android-udev: optional USB device rules'
+  'kdeconnect: paired-device information'
+  'android-sdk-build-tools: extract Android app launcher icons with aapt2 (AUR)'
+)
+provides=('appbridge')
+conflicts=('appbridge')
+source=("AppBridge::git+${url}.git#branch=main")
+sha256sums=('SKIP')
+
+pkgver() {
+  cd "$srcdir/AppBridge"
+  git describe --long --tags --match 'v[0-9]*' --abbrev=7 |
+    sed -E 's/^v//; s/-([0-9]+)-g/.r\1.g/; s/-/./g'
+}
+
+build() {
+  cmake -S "$srcdir/AppBridge" -B "$srcdir/build" -G Ninja \
+    -DCMAKE_BUILD_TYPE=None -DCMAKE_INSTALL_PREFIX=/usr -DBUILD_TESTING=ON
+  cmake --build "$srcdir/build"
+}
+
+check() {
+  ctest --test-dir "$srcdir/build" --output-on-failure
+}
+
+package() {
+  DESTDIR="$pkgdir" cmake --install "$srcdir/build"
+  install -Dm644 "$srcdir/AppBridge/LICENSE" "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+}
